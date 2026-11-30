@@ -50,35 +50,3 @@ def topsis(X, w, benefit):
 
 def to_df(M, index, columns):
     return pd.DataFrame(M, index=index, columns=columns)
-
-
-# ---------- Penurunan nilai kriteria dari profil pengguna ----------
-BIDANG = ["Pemrograman", "Jaringan", "Basis Data", "Desain", "Analisis Data"]
-
-
-def kemampuan_awal(ipk, pengalaman):
-    """Skala 1-5: rata-rata IPK (dikonversi dari skala 4) dan pengalaman teknis."""
-    return (ipk / 4.0 * 5.0 + pengalaman) / 2.0
-
-
-def turunkan_matriks(katalog, profil):
-    """Ubah katalog kursus + profil pengguna menjadi nilai kelima kriteria.
-
-    katalog: kolom Alternatif, Bidang, Kesulitan, Biaya, Durasi, Prospek Dasar.
-    profil : dict(ipk, pengalaman, minat={bidang: 1-5}, tujuan)
-    - Minat          : minat pengguna pada bidang kursus
-    - Kemampuan      : 5 - |kesulitan - kemampuan awal|, dibatasi 1-5 (makin pas levelnya, makin tinggi)
-    - Biaya, Durasi  : apa adanya (cost)
-    - Prospek Karier : prospek dasar, +1 (maks 5) bila bidang kursus = tujuan karier pengguna
-    """
-    kem = kemampuan_awal(profil["ipk"], profil["pengalaman"])
-    prospek = np.where(katalog["Bidang"] == profil["tujuan"],
-                       np.minimum(5, katalog["Prospek Dasar"] + 1), katalog["Prospek Dasar"])
-    return pd.DataFrame({
-        "Alternatif": katalog["Alternatif"].values,
-        "Minat": [profil["minat"].get(b, 3) for b in katalog["Bidang"]],
-        "Kemampuan": (5 - (katalog["Kesulitan"] - kem).abs()).clip(1, 5).round(2).values,
-        "Biaya": katalog["Biaya"].values,
-        "Durasi": katalog["Durasi"].values,
-        "Prospek Karier": prospek,
-    })
