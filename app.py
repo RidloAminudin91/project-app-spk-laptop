@@ -1,433 +1,1325 @@
-import itertools
-import time
-import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
-from spk import build_matrix, ahp, topsis, turunkan_matriks, kemampuan_awal, BIDANG
+import streamlit.components.v1 as components
 
-st.set_page_config(page_title="SPK Pemilihan Kursus | AHP + TOPSIS", page_icon="🎓", layout="wide",
-                   initial_sidebar_state="expanded")
+# Wajib diletakkan di paling atas sebelum elemen Streamlit lainnya
+st.set_page_config(
+    page_title="SPK Pemilihan Pelatihan Kursus - AHP & TOPSIS",
+    page_icon="🎓",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
 
-# =====================================================================
-# DATA & KONSTANTA
-# =====================================================================
-BLUE, BLUE_D, SKY, INK, GRAY, LINE, GOLD, GREEN, RED = "#2563EB", "#1E40AF", "#DBEAFE", "#0F172A", "#64748B", "#E2E8F0", "#F59E0B", "#10B981", "#EF4444"
-PALET = ["#2563EB", "#60A5FA", "#1E3A8A", "#93C5FD", "#0EA5E9"]
-KRITERIA = ["Minat", "Kemampuan", "Biaya", "Durasi", "Prospek Karier"]
-JENIS = [True, True, False, False, True]  # True = benefit, False = cost
-SATUAN = {"Minat": "skala 1-5", "Kemampuan": "skala 1-5", "Biaya": "juta Rp", "Durasi": "minggu", "Prospek Karier": "skala 1-5"}
-DEFAULT_J = {(0, 1): 2, (0, 2): 2, (0, 3): 3, (0, 4): 1, (1, 2): 2, (1, 3): 3,
-             (1, 4): 1, (2, 3): 2, (2, 4): 1 / 2, (3, 4): 1 / 3}
-SAATY = [9, 8, 7, 6, 5, 4, 3, 2, 1, 1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 6, 1 / 7, 1 / 8, 1 / 9]
-DEFAULT_KATALOG = pd.DataFrame({
-    "Alternatif": ["Pemrograman Python", "Jaringan (CCNA)", "Basis Data (SQL)", "Desain UI/UX", "Data Analytics"],
-    "Bidang": ["Pemrograman", "Jaringan", "Basis Data", "Desain", "Analisis Data"],
-    "Kesulitan": [3, 4, 3, 2, 4], "Biaya": [2.5, 4.5, 1.5, 3.0, 4.0], "Durasi": [8, 12, 6, 10, 12],
-    "Prospek Dasar": [5, 4, 4, 4, 5]})
-DEFAULT_MANUAL = pd.DataFrame({
-    "Alternatif": ["Pemrograman Python", "Jaringan (CCNA)", "Basis Data (SQL)", "Desain UI/UX", "Data Analytics"],
-    "Minat": [4, 3, 3, 5, 4], "Kemampuan": [3, 3, 4, 2, 2], "Biaya": [2.5, 4.5, 1.5, 3.0, 4.0],
-    "Durasi": [8, 12, 6, 10, 12], "Prospek Karier": [5, 4, 4, 4, 5]})
-DEFAULT_MINAT = {"Pemrograman": 4, "Jaringan": 3, "Basis Data": 3, "Desain": 5, "Analisis Data": 4}
-MODE_P, MODE_M = "Hitung dari profilku", "Isi nilai manual"
-
-# =====================================================================
-# GAYA (CSS)
-# =====================================================================
+# Menghilangkan padding bawaan Streamlit agar aplikasi HTML tampil penuh
 st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-:root { --blue:#2563EB; --blue-d:#1E40AF; --sky:#DBEAFE; --ink:#0F172A; --gray:#64748B; --line:#E2E8F0;
-  --shadow:0 1px 2px rgba(15,23,42,.04), 0 8px 24px rgba(15,23,42,.06); }
-html, body, .stApp, [class*="css"], button, input, textarea { font-family:'Inter','Segoe UI',system-ui,sans-serif; }
-.stApp { background:#F1F5F9; }
-.block-container { padding-top:1.4rem; padding-bottom:4rem; max-width:1200px; }
-header[data-testid="stHeader"] { background:transparent; }
-h1,h2,h3,h4 { color:var(--ink); letter-spacing:-.02em; }
-
-/* sidebar */
-section[data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--line); }
-section[data-testid="stSidebar"] .block-container { padding-top:1.2rem; }
-.brand { display:flex; align-items:center; gap:12px; margin-bottom:22px; }
-.brand .logo { width:42px; height:42px; border-radius:12px; background:linear-gradient(135deg,#2563EB,#1E40AF);
-  display:flex; align-items:center; justify-content:center; font-size:22px; box-shadow:0 6px 16px rgba(37,99,235,.35); }
-.brand b { display:block; color:var(--ink); font-size:1rem; line-height:1.2; }
-.brand span { color:var(--gray); font-size:.78rem; }
-.navlabel { color:var(--gray); font-size:.78rem; font-weight:600; margin:6px 0 8px 4px; }
-a.nav { display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:12px; color:var(--ink) !important;
-  text-decoration:none !important; font-weight:600; font-size:.93rem; transition:background .15s, transform .15s; }
-a.nav:hover { background:var(--sky); transform:translateX(2px); }
-a.nav .ic { width:30px; height:30px; border-radius:9px; background:#EFF6FF; display:flex; align-items:center; justify-content:center; font-size:15px; }
-.sbcard { background:#F8FAFC; border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:14px; }
-.sbcard .row { display:flex; justify-content:space-between; font-size:.85rem; margin:6px 0; color:var(--ink); }
-.sbcard .row span:first-child { color:var(--gray); }
-
-/* hero */
-.hero { position:relative; overflow:hidden; border-radius:24px; padding:44px 48px; margin-bottom:22px; color:#fff;
-  background: radial-gradient(900px 300px at 100% 0%, rgba(96,165,250,.55), transparent 60%),
-              linear-gradient(135deg,#1E40AF 0%,#2563EB 55%,#3B82F6 100%); box-shadow:0 18px 40px rgba(37,99,235,.28); }
-.hero .chip { display:inline-block; background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.28);
-  padding:6px 14px; border-radius:999px; font-size:.82rem; font-weight:600; margin-bottom:16px; }
-.hero h1 { color:#fff; font-size:clamp(1.7rem,4vw,2.7rem); line-height:1.15; font-weight:800; margin:0 0 12px 0; max-width:20ch; }
-.hero p { color:#DBEAFE; font-size:clamp(1rem,2vw,1.18rem); margin:0 0 24px 0; max-width:44ch; line-height:1.55; }
-.hero .acts { display:flex; gap:12px; flex-wrap:wrap; }
-a.cta { display:inline-block; padding:12px 24px; border-radius:12px; font-weight:700; font-size:.95rem; text-decoration:none !important;
-  background:#fff; color:var(--blue-d) !important; transition:transform .15s, box-shadow .15s; }
-a.cta:hover { transform:translateY(-2px); box-shadow:0 10px 22px rgba(15,23,42,.22); }
-a.cta.ghost { background:transparent; color:#fff !important; border:1px solid rgba(255,255,255,.55); }
-
-/* section header */
-.sec { display:flex; align-items:center; gap:14px; margin:34px 0 14px 0; scroll-margin-top:70px; }
-.sec .step { width:36px; height:36px; border-radius:11px; background:var(--blue); color:#fff; font-weight:800;
-  display:flex; align-items:center; justify-content:center; flex:none; }
-.sec h2 { margin:0; font-size:1.35rem; font-weight:800; }
-.sec p { margin:2px 0 0 0; color:var(--gray); font-size:.92rem; }
-
-/* card */
-div[data-testid="stVerticalBlockBorderWrapper"] { background:#fff; border:1px solid var(--line) !important; border-radius:18px;
-  box-shadow:var(--shadow); }
-.ct { color:var(--ink); font-weight:700; font-size:1.02rem; margin:0 0 4px 0; }
-.note { color:var(--gray); font-size:.88rem; line-height:1.55; margin:0 0 6px 0; }
-
-/* metric cards */
-.mgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:16px; margin-bottom:6px; }
-.mc { background:#fff; border:1px solid var(--line); border-radius:18px; padding:18px 20px; box-shadow:var(--shadow); display:flex; gap:14px; align-items:center; }
-.mc .ico { width:46px; height:46px; border-radius:14px; display:flex; align-items:center; justify-content:center; font-size:22px; flex:none; background:#EFF6FF; }
-.mc .ico.g { background:#ECFDF5; } .mc .ico.y { background:#FFFBEB; } .mc .ico.r { background:#FEF2F2; }
-.mc .lb { color:var(--gray); font-size:.8rem; font-weight:600; }
-.mc .vl { color:var(--ink); font-size:1.35rem; font-weight:800; line-height:1.25; }
-.mc .sb { color:var(--gray); font-size:.78rem; }
-
-/* kartu rekomendasi */
-.best { position:relative; overflow:hidden; border-radius:22px; padding:30px 34px; color:#fff; margin:6px 0 18px 0;
-  background: radial-gradient(500px 200px at 100% 0%, rgba(251,191,36,.35), transparent 60%), linear-gradient(135deg,#1E3A8A,#2563EB);
-  box-shadow:0 16px 36px rgba(37,99,235,.30); }
-.best .tag { display:inline-flex; align-items:center; gap:8px; background:#FBBF24; color:#1F2937; font-weight:800; font-size:.8rem;
-  padding:6px 14px; border-radius:999px; margin-bottom:14px; }
-.best .nm { font-size:clamp(1.6rem,3.5vw,2.3rem); font-weight:800; line-height:1.15; margin-bottom:6px; }
-.best .sc { color:#DBEAFE; font-size:1rem; margin-bottom:16px; }
-.best .chips { display:flex; gap:8px; flex-wrap:wrap; }
-.best .chips span { background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.25); border-radius:10px; padding:6px 12px; font-size:.85rem; }
-
-/* tabel ranking */
-.tw { overflow-x:auto; }
-table.rank { width:100%; border-collapse:separate; border-spacing:0; min-width:560px; }
-table.rank th { text-align:left; color:var(--gray); font-size:.78rem; font-weight:600; padding:10px 14px; border-bottom:1px solid var(--line); }
-table.rank td { padding:14px; border-bottom:1px solid #F1F5F9; color:var(--ink); font-size:.93rem; vertical-align:middle; }
-table.rank tr.win td { background:#EFF6FF; }
-table.rank tr.win td:first-child { border-radius:12px 0 0 12px; } table.rank tr.win td:last-child { border-radius:0 12px 12px 0; }
-.badge { display:inline-flex; width:32px; height:32px; border-radius:10px; align-items:center; justify-content:center; font-weight:800; font-size:.9rem; background:#F1F5F9; color:var(--gray); }
-.badge.r1 { background:#FEF3C7; color:#B45309; } .badge.r2 { background:#E2E8F0; color:#475569; } .badge.r3 { background:#FFEDD5; color:#C2410C; }
-.pb { display:flex; align-items:center; gap:10px; min-width:170px; }
-.pb .bar { flex:1; height:8px; background:#E2E8F0; border-radius:99px; overflow:hidden; }
-.pb .bar > i { display:block; height:100%; background:linear-gradient(90deg,#60A5FA,#2563EB); border-radius:99px; }
-.pb b { font-variant-numeric:tabular-nums; min-width:56px; }
-.mini { display:inline-block; background:#DBEAFE; color:#1E40AF; font-size:.72rem; font-weight:700; padding:2px 9px; border-radius:999px; margin-left:8px; }
-.gauge { position:relative; height:12px; background:var(--line); border-radius:99px; margin:12px 0 8px 0; }
-.gauge > span { display:block; height:100%; border-radius:99px; }
-.gauge > i { position:absolute; top:-4px; left:50%; width:2px; height:20px; background:var(--ink); }
-.pill { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.8rem; font-weight:700; }
-.pill.ok { background:#D1FAE5; color:#047857; } .pill.bad { background:#FEE2E2; color:#B91C1C; }
-.map { margin-bottom:14px; } .map .t { display:flex; justify-content:space-between; font-weight:700; font-size:.92rem; }
-.map .bar { height:6px; background:#E2E8F0; border-radius:99px; margin-top:6px; overflow:hidden; } .map .bar > i { display:block; height:100%; background:var(--blue); border-radius:99px; }
-
-/* input, tombol */
-div[data-baseweb="input"], div[data-baseweb="base-input"], div[data-baseweb="select"] > div { border-radius:12px !important; }
-[data-testid="stBaseButton-primary"] { background:linear-gradient(135deg,#2563EB,#1D4ED8); border:none; border-radius:14px;
-  padding:.85rem 1.8rem; font-weight:700; font-size:1.02rem; box-shadow:0 8px 20px rgba(37,99,235,.32); transition:transform .15s, box-shadow .15s, filter .15s; }
-[data-testid="stBaseButton-primary"]:hover { transform:translateY(-2px); box-shadow:0 12px 26px rgba(37,99,235,.42); filter:brightness(1.05); }
-[data-testid="stBaseButton-primary"]:active { transform:translateY(0); }
-[data-testid="stBaseButton-secondary"] { border-radius:12px; border:1px solid var(--line); font-weight:600; transition:background .15s, transform .15s; }
-[data-testid="stBaseButton-secondary"]:hover { background:var(--sky); border-color:#93C5FD; color:var(--blue-d); transform:translateY(-1px); }
-@media (max-width:760px) { .hero { padding:28px 22px; border-radius:18px; } .best { padding:22px; } .block-container { padding-left:1rem; padding-right:1rem; } }
-@media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
-</style>
+    <style>
+        .block-container {
+            padding-top: 0rem;
+            padding-bottom: 0rem;
+            padding-left: 0rem;
+            padding-right: 0rem;
+            max-width: 100%;
+        }
+        header {visibility: hidden;}
+        footer {visibility: hidden;}
+        iframe {
+            width: 100% !important;
+            border: none !important;
+        }
+    </style>
 """, unsafe_allow_html=True)
 
+def main():
+    html_code = r"""<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SPK Pemilihan Pelatihan Kursus - Metode AHP & TOPSIS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+        }
+        .step-active {
+            background-color: #2563eb;
+            color: white;
+            border-color: #2563eb;
+        }
+        .step-completed {
+            background-color: #10b981;
+            color: white;
+            border-color: #10b981;
+        }
+        .step-pending {
+            background-color: white;
+            color: #64748b;
+            border-color: #cbd5e1;
+        }
+        @media print {
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            body { background: white; }
+            .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; border: 1px solid #e2e8f0; }
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased">
 
-# =====================================================================
-# FUNGSI BANTU
-# =====================================================================
-def idn(x, d=4):
-    return f"{x:.{d}f}".replace(".", ",")
+    <!-- Navbar -->
+    <nav class="bg-slate-900 text-white shadow-md sticky top-0 z-50 no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <div class="flex items-center gap-3">
+                    <div class="bg-blue-600 p-2 rounded-lg">
+                        <i class="fas fa-graduation-cap text-xl"></i>
+                    </div>
+                    <div>
+                        <span class="font-bold text-lg tracking-tight block leading-none">SPK Kursus</span>
+                        <span class="text-xs text-slate-400">Metode Hybrid AHP & TOPSIS</span>
+                    </div>
+                </div>
+                
+                <!-- Role Switcher & Info -->
+                <div class="flex items-center gap-3">
+                    <button onclick="openModal('modal-info-jurnal')" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-2 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
+                        <i class="fas fa-book-open text-blue-400"></i>
+                        <span class="hidden sm:inline">Referensi Model Jurnal</span>
+                    </button>
+                    <div class="bg-slate-800 p-1 rounded-lg border border-slate-700 flex text-xs font-medium">
+                        <button id="btn-role-peserta" onclick="switchRole('peserta')" class="px-3 py-1.5 rounded-md bg-blue-600 text-white transition">
+                            <i class="fas fa-user-graduate mr-1"></i> Peserta
+                        </button>
+                        <button id="btn-role-admin" onclick="switchRole('admin')" class="px-3 py-1.5 rounded-md text-slate-300 hover:text-white transition">
+                            <i class="fas fa-user-cog mr-1"></i> Bagian Pelatihan
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
 
+    <!-- Main Container -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
 
-def fmt_saaty(a, b):
-    def f(v):
-        if v == 1:
-            return "Sama penting"
-        return f"{a} lebih penting ({int(v)})" if v > 1 else f"{b} lebih penting ({int(round(1 / v))})"
-    return f
+        <!-- ==================== VIEW: PESERTA ==================== -->
+        <div id="view-peserta" class="space-y-6">
+            
+            <!-- Banner Pengumuman (Sesuai fitur Berita pada DFD Jurnal) -->
+            <div id="announcement-banner" class="bg-gradient-to-r from-blue-600 to-indigo-700 rounded-xl p-4 text-white shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 no-print">
+                <div class="flex items-start gap-3">
+                    <div class="bg-white/20 p-2.5 rounded-lg mt-0.5">
+                        <i class="fas fa-bullhorn text-lg"></i>
+                    </div>
+                    <div>
+                        <span class="text-[11px] uppercase tracking-wider font-semibold bg-white/20 px-2 py-0.5 rounded">Info Bagian Pelatihan</span>
+                        <h3 id="banner-title" class="font-semibold text-base mt-1">Pendaftaran Pelatihan Sertifikasi Kompetensi Batch 2026 Dibuka!</h3>
+                        <p id="banner-desc" class="text-xs text-blue-100 mt-0.5">Gunakan SPK ini untuk membandingkan biaya, silabus materi, sertifikasi, dan jadwal belajar sebelum mendaftar.</p>
+                    </div>
+                </div>
+                <button onclick="resetAllSteps()" class="text-xs bg-white text-blue-700 hover:bg-blue-50 font-semibold px-3 py-2 rounded-lg shadow-sm whitespace-nowrap transition">
+                    <i class="fas fa-redo-alt mr-1"></i> Reset Simulasi
+                </button>
+            </div>
 
+            <!-- Stepper Progress (Alur Sesuai Diagram Alir Jurnal) -->
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 no-print">
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <button onclick="goToStep(1)" id="step-btn-1" class="step-active flex items-center gap-3 p-3 rounded-lg border text-left transition">
+                        <span class="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center font-bold text-sm shrink-0">1</span>
+                        <div>
+                            <div class="text-xs font-bold">Pilih Alternatif</div>
+                            <div class="text-[11px] opacity-80">Min. 2 Program Kursus</div>
+                        </div>
+                    </button>
+                    <button onclick="goToStep(2)" id="step-btn-2" class="step-pending flex items-center gap-3 p-3 rounded-lg border text-left transition">
+                        <span class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-bold text-sm shrink-0">2</span>
+                        <div>
+                            <div class="text-xs font-bold">Pembobotan AHP</div>
+                            <div class="text-[11px] opacity-80">Perbandingan Kriteria</div>
+                        </div>
+                    </button>
+                    <button onclick="goToStep(3)" id="step-btn-3" class="step-pending flex items-center gap-3 p-3 rounded-lg border text-left transition">
+                        <span class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-bold text-sm shrink-0">3</span>
+                        <div>
+                            <div class="text-xs font-bold">Evaluasi & Kesiapan</div>
+                            <div class="text-[11px] opacity-80">Skor & Preferensi Kursus</div>
+                        </div>
+                    </button>
+                    <button onclick="goToStep(4)" id="step-btn-4" class="step-pending flex items-center gap-3 p-3 rounded-lg border text-left transition">
+                        <span class="w-7 h-7 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-bold text-sm shrink-0">4</span>
+                        <div>
+                            <div class="text-xs font-bold">Hasil TOPSIS</div>
+                            <div class="text-[11px] opacity-80">Perankingan & Matriks</div>
+                        </div>
+                    </button>
+                </div>
+            </div>
 
-def reset_j():
-    for (i, j), v in DEFAULT_J.items():
-        st.session_state[f"p{i}{j}"] = v
+            <!-- STEP 1: PILIH ALTERNATIF KURSUS -->
+            <div id="step-content-1" class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800">Langkah 1: Pilih Alternatif Program Pelatihan Kursus</h2>
+                        <p class="text-sm text-slate-500">Pilih minimal 2 lembaga/program kursus yang ingin Anda bandingkan (sesuai Gambar 6 pada jurnal).</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button onclick="selectAllAlternatives(true)" class="text-xs text-blue-600 hover:underline font-medium">Pilih Semua</button>
+                        <span class="text-slate-300">|</span>
+                        <button onclick="selectAllAlternatives(false)" class="text-xs text-slate-500 hover:underline">Batal Pilih</button>
+                    </div>
+                </div>
 
+                <div id="alternatives-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
+                    <!-- Diisi via JavaScript -->
+                </div>
 
-def metric(icon, label, value, sub="", tone=""):
-    return (f'<div class="mc"><div class="ico {tone}">{icon}</div><div><div class="lb">{label}</div>'
-            f'<div class="vl">{value}</div><div class="sb">{sub}</div></div></div>')
+                <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+                    <span id="selected-count-text" class="text-sm font-medium text-slate-600">Terpilih: 0 program kursus</span>
+                    <button onclick="validateAndNextStep1()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2.5 rounded-lg shadow-sm transition flex items-center gap-2">
+                        <span>Lanjut ke Pembobotan AHP</span>
+                        <i class="fas fa-arrow-right"></i>
+                    </button>
+                </div>
+            </div>
 
+            <!-- STEP 2: PEMBOBOTAN KRITERIA METODE AHP -->
+            <div id="step-content-2" class="hidden space-y-6">
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                        <div>
+                            <h2 class="text-lg font-bold text-slate-800">Langkah 2: Perbandingan Berpasangan Kriteria (Metode AHP)</h2>
+                            <p class="text-sm text-slate-500">Tentukan tingkat kepentingan relatif antar kriteria berdasarkan prioritas kebutuhan belajar Anda (Skala Saaty 1–9).</p>
+                        </div>
+                        <button onclick="openModal('modal-skala-saaty')" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 shrink-0">
+                            <i class="fas fa-table"></i> Tabel Skala Penilaian (1-9)
+                        </button>
+                    </div>
 
-def section(no, anchor, title, desc):
-    st.markdown(f'<div class="sec" id="{anchor}"><div class="step">{no}</div><div><h2>{title}</h2><p>{desc}</p></div></div>', unsafe_allow_html=True)
+                    <!-- Pairwise Comparison Form (Sesuai Gambar 7 pada Jurnal dengan fitur Reverse) -->
+                    <div class="mt-5 space-y-3" id="ahp-pairwise-container">
+                        <!-- Diisi via JS -->
+                    </div>
 
+                    <!-- AHP Live Calculation & Consistency Ratio Box -->
+                    <div class="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-6 bg-slate-50 p-5 rounded-xl border border-slate-200">
+                        <!-- Matriks Perbandingan -->
+                        <div class="lg:col-span-2 overflow-x-auto">
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Matriks Perbandingan Berpasangan & Eigen Vector (Bobot)</h4>
+                            <table class="w-full text-xs text-left border-collapse bg-white rounded-lg overflow-hidden shadow-xs border border-slate-200">
+                                <thead class="bg-slate-100 text-slate-700 font-semibold">
+                                    <tr>
+                                        <th class="p-2.5 border-b">Kriteria</th>
+                                        <th class="p-2.5 border-b text-center">C1 (Biaya)</th>
+                                        <th class="p-2.5 border-b text-center">C2 (Silabus)</th>
+                                        <th class="p-2.5 border-b text-center">C3 (Sertifikasi)</th>
+                                        <th class="p-2.5 border-b text-center">C4 (Jadwal)</th>
+                                        <th class="p-2.5 border-b text-center bg-blue-50 text-blue-800">Bobot Prioritas (W)</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ahp-matrix-body" class="divide-y divide-slate-100">
+                                    <!-- Diisi via JS -->
+                                </tbody>
+                            </table>
+                        </div>
 
-def plot_layout(fig, h):
-    fig.update_layout(template="plotly_white", height=h, margin=dict(l=0, r=10, t=10, b=10),
-                      font=dict(family="Inter, Segoe UI, sans-serif", color=INK, size=13),
-                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", hoverlabel=dict(bgcolor="white", font_size=13))
-    return fig
+                        <!-- Validasi Konsistensi -->
+                        <div class="bg-white p-4 rounded-lg border border-slate-200 flex flex-col justify-between">
+                            <div>
+                                <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Uji Konsistensi Logis (AHP)</h4>
+                                <div class="space-y-2 text-xs">
+                                    <div class="flex justify-between">
+                                        <span class="text-slate-500">Eigen Value Maks ($\lambda_{\max}$):</span>
+                                        <span id="ahp-lambda" class="font-mono font-semibold">4.0000</span>
+                                    </div>
+                                    <div class="flex justify-between">
+                                        <span class="text-slate-500">Consistency Index (CI):</span>
+                                        <span id="ahp-ci" class="font-mono font-semibold">0.0000</span>
+                                    </div>
+                                    <div class="flex justify-between">
+                                        <span class="text-slate-500">Random Index (RI, n=4):</span>
+                                        <span class="font-mono font-semibold">0.9000</span>
+                                    </div>
+                                    <div class="pt-2 border-t border-slate-100 flex justify-between items-center">
+                                        <span class="font-bold text-slate-700">Consistency Ratio (CR):</span>
+                                        <span id="ahp-cr" class="font-mono font-bold text-sm px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">0.0000</span>
+                                    </div>
+                                </div>
+                            </div>
 
+                            <div id="ahp-status-box" class="mt-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+                                <div class="font-bold flex items-center gap-1.5">
+                                    <i class="fas fa-check-circle"></i> KONSISTEN (CR &le; 0.10)
+                                </div>
+                                <p class="mt-1 opacity-90">Pembobotan kriteria valid dan dapat digunakan untuk perhitungan TOPSIS.</p>
+                            </div>
+                        </div>
+                    </div>
 
-# bobot AHP dihitung di awal dari state slider supaya dipakai semua bagian
-for (i, j), v in DEFAULT_J.items():
-    st.session_state.setdefault(f"p{i}{j}", v)
-st.session_state.setdefault("dihitung", False)
-judg = {(i, j): st.session_state[f"p{i}{j}"] for (i, j) in DEFAULT_J}
-A = build_matrix(len(KRITERIA), judg)
-res = ahp(A)
-W = dict(zip(KRITERIA, res["w"]))
+                    <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+                        <button onclick="goToStep(1)" class="text-slate-600 hover:text-slate-900 font-medium px-4 py-2 rounded-lg border border-slate-300 transition">
+                            <i class="fas fa-arrow-left mr-1"></i> Kembali
+                        </button>
+                        <button id="btn-next-step2" onclick="validateAndNextStep2()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-6 py-2.5 rounded-lg shadow-sm transition flex items-center gap-2">
+                            <span>Lanjut ke Evaluasi Alternatif</span>
+                            <i class="fas fa-arrow-right"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
 
-# =====================================================================
-# HERO + RINGKASAN
-# =====================================================================
-st.markdown("""
-<div class="hero"><span class="chip">🎓 Untuk mahasiswa, pelajar, dan pencari kursus</span>
-<h1>Sistem Pendukung Keputusan Pemilihan Kursus</h1>
-<p>Rekomendasi Kursus Terbaik Menggunakan Metode AHP dan TOPSIS</p>
-<div class="acts"><a class="cta" href="#profil" target="_self">Mulai isi profil</a><a class="cta ghost" href="#hasil" target="_self">Lihat hasil</a></div></div>
-""", unsafe_allow_html=True)
-overview = st.container()
+            <!-- STEP 3: EVALUASI DATA & PENYESUAIAN PREFERENSI PESERTA -->
+            <div id="step-content-3" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                <div class="pb-4 border-b border-slate-100">
+                    <h2 class="text-lg font-bold text-slate-800">Langkah 3: Verifikasi Data Kursus & Tes Kesesuaian Jadwal/Silabus</h2>
+                    <p class="text-sm text-slate-500">Sesuai alur jurnal (Gambar 8), sistem memadukan data objektif lembaga kursus (Biaya, Silabus, Sertifikasi) dengan kebutuhan waktu/kesiapan peserta untuk membentuk Matriks Keputusan ($X$).</p>
+                </div>
 
-# =====================================================================
-# 1. PROFIL
-# =====================================================================
-section(1, "profil", "Profil kamu", "Isi data dirimu. Nilainya otomatis diubah menjadi nilai kriteria untuk tiap kursus.")
-mode_now = st.session_state.get("mode", MODE_P)
-if mode_now == MODE_M:
-    st.info("Mode manual sedang aktif di langkah 3, jadi profil ini belum dipakai.", icon=":material/info:")
-r1a, r1b = st.columns(2, gap="medium")
-with r1a.container(border=True):
-    st.markdown('<div class="ct">🎓 Data akademik</div><p class="note">Dipakai untuk menilai kecocokan level kursus dengan kemampuanmu.</p>', unsafe_allow_html=True)
-    ipk = st.number_input(":material/school: IPK (skala 4,00)", 0.0, 4.0, 3.2, 0.01, format="%.2f", key="ipk")
-    pengalaman = st.slider(":material/code: Pengalaman teknis", 1, 5, 4, key="pengalaman", help="1 = belum pernah, 5 = sudah sering membuat proyek")
-with r1b.container(border=True):
-    st.markdown('<div class="ct">💼 Batasan dan tujuan</div><p class="note">Kursus yang melebihi batasan ini bisa disaring otomatis.</p>', unsafe_allow_html=True)
-    b1, b2 = st.columns(2)
-    anggaran = b1.number_input(":material/payments: Anggaran (juta Rp)", 0.5, 100.0, 5.0, 0.5, key="anggaran")
-    waktu = b2.number_input(":material/schedule: Waktu (minggu)", 1, 52, 12, 1, key="waktu")
-    tujuan = st.selectbox(":material/flag: Bidang karier yang dituju", ["Belum menentukan"] + BIDANG, key="tujuan")
-r2a, r2b = st.columns([3, 2], gap="medium")
-with r2a.container(border=True):
-    st.markdown('<div class="ct">❤️ Minat per bidang</div><p class="note">1 = kurang tertarik, 5 = sangat tertarik.</p>', unsafe_allow_html=True)
-    mc = st.columns(2, gap="large")
-    minat = {}
-    for n, b in enumerate(BIDANG):
-        minat[b] = mc[n % 2].slider(b, 1, 5, DEFAULT_MINAT[b], key=f"minat_{b}")
-with r2b.container(border=True):
-    st.markdown('<div class="ct">🧭 Inputmu masuk ke kriteria mana?</div><p class="note">Makin besar bobot, makin besar pengaruhnya pada peringkat.</p>', unsafe_allow_html=True)
-    peta = [("IPK dan pengalaman", "Kemampuan"), ("Minat per bidang", "Minat"), ("Anggaran", "Biaya"),
-            ("Waktu tersedia", "Durasi"), ("Tujuan karier", "Prospek Karier")]
-    mx = max(W.values())
-    st.markdown("".join(f'<div class="map"><div class="t"><span>{a}</span><span>{idn(W[k])}</span></div>'
-                        f'<div class="note" style="margin:0">Kriteria {k}</div><div class="bar"><i style="width:{W[k] / mx * 100:.0f}%"></i></div></div>'
-                        for a, k in sorted(peta, key=lambda r: -W[r[1]])), unsafe_allow_html=True)
-profil = {"ipk": ipk, "pengalaman": pengalaman, "minat": minat, "tujuan": tujuan}
+                <!-- Mini Kuesioner Preferensi Jadwal & Silabus -->
+                <div class="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4 bg-blue-50/60 p-4 rounded-xl border border-blue-100">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">1. Ketersediaan Waktu Belajar Anda (Mempengaruhi Skor Jadwal)</label>
+                        <select id="pref-jadwal" onchange="renderDecisionMatrixPreview()" class="w-full text-sm border-slate-300 rounded-lg p-2.5 bg-white border focus:ring-2 focus:ring-blue-500 outline-none">
+                            <option value="fleksibel">Sangat Fleksibel (Bisa Weekday maupun Weekend / Rekaman)</option>
+                            <option value="weekend">Hanya Akhir Pekan / Malam Hari (Butuh Jadwal Fleksibel/Weekend)</option>
+                            <option value="intensif">Full-time / Bootcamp Intensif (Siap Jadwal Padat Harian)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">2. Target Utama Mengikuti Pelatihan Kursus</label>
+                        <select id="pref-tujuan" onchange="renderDecisionMatrixPreview()" class="w-full text-sm border-slate-300 rounded-lg p-2.5 bg-white border focus:ring-2 focus:ring-blue-500 outline-none">
+                            <option value="portofolio">Penguasaan Praktik & Silabus Mendalam (Project-Based)</option>
+                            <option value="sertifikat">Validasi Keahlian & Sertifikasi Resmi (BNSP / Internasional)</option>
+                            <option value="hemat">Efisiensi Biaya dengan Materi Esensial</option>
+                        </select>
+                    </div>
+                </div>
 
-# =====================================================================
-# 2. BOBOT KRITERIA (AHP)
-# =====================================================================
-section(2, "bobot", "Bobot kriteria", "Tentukan mana yang lebih penting bagimu. AHP mengubahnya menjadi bobot dan menguji konsistensinya.")
-with st.container(border=True):
-    h1c, h2c = st.columns([3, 1])
-    h1c.markdown('<div class="ct">⚖️ Perbandingan berpasangan</div><p class="note">Geser ke kriteria yang lebih penting. Makin jauh geserannya, makin kuat (skala 1–9).</p>', unsafe_allow_html=True)
-    h2c.button("Kembalikan ke nilai awal", on_click=reset_j, icon=":material/restart_alt:", width="stretch")
-    cols = st.columns(2, gap="large")
-    for k, (i, j) in enumerate(itertools.combinations(range(len(KRITERIA)), 2)):
-        with cols[k % 2]:
-            st.select_slider(f"{KRITERIA[i]} vs {KRITERIA[j]}", options=SAATY, format_func=fmt_saaty(KRITERIA[i], KRITERIA[j]), key=f"p{i}{j}")
-cw1, cw2 = st.columns([3, 2], gap="medium")
-with cw1.container(border=True):
-    st.markdown('<div class="ct">🥧 Komposisi bobot kriteria</div>', unsafe_allow_html=True)
-    pie = go.Figure(go.Pie(labels=KRITERIA, values=[round(float(x), 4) for x in res["w"]], hole=0.62, sort=False,
-                           marker=dict(colors=PALET, line=dict(color="#fff", width=3)), textinfo="percent", textfont=dict(size=13, color="#fff"),
-                           hovertemplate="%{label}<br>Bobot %{value:.4f} (%{percent})<extra></extra>"))
-    pie.update_layout(legend=dict(orientation="v", y=0.5, x=1.0), annotations=[dict(text="<b>Bobot</b><br>AHP", x=0.37, y=0.5, showarrow=False, font=dict(size=15, color=INK))])
-    pie.update_traces(domain=dict(x=[0, 0.74]))
-    st.plotly_chart(plot_layout(pie, 320), width="stretch", config={"displayModeBar": False})
-with cw2.container(border=True):
-    st.markdown('<div class="ct">✅ Uji konsistensi</div>', unsafe_allow_html=True)
-    ok = res["konsisten"]
-    pct = min(res["CR"] / 0.2, 1) * 100
-    st.markdown(f'<span class="pill {"ok" if ok else "bad"}">{"Konsisten" if ok else "Belum konsisten"}</span>'
-                f'<div class="gauge"><span style="width:{pct:.1f}%;background:{GREEN if ok else RED}"></span><i></i></div>'
-                f'<div class="note">CR = <b>{idn(res["CR"])}</b>. Batas maksimal 0,1 (garis hitam).</div>'
-                f'<p class="note" style="margin-top:10px">{"Penilaianmu tidak saling bertentangan, jadi bobot aman dipakai." if ok else "Ada penilaian yang saling bertentangan. Ubah beberapa slider sampai CR di bawah 0,1."}</p>', unsafe_allow_html=True)
-    m = st.columns(2)
-    m[0].metric("λ maks", idn(res["lambda_max"])); m[1].metric("CI", idn(res["CI"]))
-    m[0].metric("RI (n = 5)", idn(res["RI"], 2)); m[1].metric("CR", idn(res["CR"]))
-with st.expander("Lihat matriks perbandingan berpasangan"):
-    st.dataframe(pd.DataFrame(A, index=KRITERIA, columns=KRITERIA).round(3), width="stretch")
+                <!-- Tabel Matriks Keputusan Awal (X) -->
+                <div class="mt-6">
+                    <h3 class="text-sm font-bold text-slate-800 mb-2">Matriks Keputusan Awal ($X_{ij}$) — Alternatif Terpilih</h3>
+                    <div class="overflow-x-auto border border-slate-200 rounded-lg">
+                        <table class="w-full text-xs text-left">
+                            <thead class="bg-slate-800 text-white">
+                                <tr>
+                                    <th class="p-3">Kode</th>
+                                    <th class="p-3">Program / Lembaga Kursus</th>
+                                    <th class="p-3 text-right">C1: Biaya Kursus <span class="bg-rose-500/30 text-rose-200 px-1.5 py-0.5 rounded text-[10px]">Cost</span></th>
+                                    <th class="p-3 text-center">C2: Silabus Materi <span class="bg-emerald-500/30 text-emerald-200 px-1.5 py-0.5 rounded text-[10px]">Benefit</span></th>
+                                    <th class="p-3 text-center">C3: Sertifikasi <span class="bg-emerald-500/30 text-emerald-200 px-1.5 py-0.5 rounded text-[10px]">Benefit</span></th>
+                                    <th class="p-3 text-center">C4: Jadwal Belajar <span class="bg-emerald-500/30 text-emerald-200 px-1.5 py-0.5 rounded text-[10px]">Benefit</span></th>
+                                </tr>
+                            </thead>
+                            <tbody id="decision-matrix-preview-body" class="divide-y divide-slate-200 bg-white">
+                                <!-- Diisi via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="text-[11px] text-slate-500 mt-2">
+                        * Keterangan skala penilaian kuantitatif (1–5): <strong>Silabus</strong> (1=Dasar s/d 5=Komprehensif + Studi Kasus Industri), <strong>Sertifikasi</strong> (1=Sertifikat Kehadiran s/d 5=Sertifikasi Resmi BNSP/Global), <strong>Jadwal</strong> (1=Kaku s/d 5=Sangat Fleksibel & Menyesuaikan Preferensi Anda).
+                    </p>
+                </div>
 
-# =====================================================================
-# 3. DATA KURSUS
-# =====================================================================
-section(3, "kursus", "Data kursus", "Pilih cara pengisian nilai, lalu cek daftar kursus yang akan dibandingkan.")
-M, dikeluarkan = None, []
-with st.container(border=True):
-    st.radio("Cara mengisi nilai kriteria", [MODE_P, MODE_M], horizontal=True, key="mode",
-             help="Profil: nilai Minat, Kemampuan, dan Prospek dihitung dari langkah 1. Manual: kamu mengisi semua nilai sendiri.")
-    if st.session_state["mode"] == MODE_P:
-        st.markdown('<p class="note">Isi katalog kursus yang tersedia. Kesulitan dan prospek dasar memakai skala 1–5. Tambah kursus lewat baris kosong di bawah tabel.</p>', unsafe_allow_html=True)
-        kat = st.data_editor(DEFAULT_KATALOG, num_rows="dynamic", width="stretch", key="katalog", column_config={
-            "Alternatif": st.column_config.TextColumn("Kursus", required=True),
-            "Bidang": st.column_config.SelectboxColumn("Bidang", options=BIDANG, required=True),
-            "Kesulitan": st.column_config.NumberColumn("Kesulitan (1-5)", min_value=1, max_value=5, required=True),
-            "Biaya": st.column_config.NumberColumn("Biaya (juta Rp)", min_value=0.01, required=True),
-            "Durasi": st.column_config.NumberColumn("Durasi (minggu)", min_value=1, required=True),
-            "Prospek Dasar": st.column_config.NumberColumn("Prospek dasar (1-5)", min_value=1, max_value=5, required=True)}).dropna()
-        saring = st.toggle("Sembunyikan kursus yang melebihi anggaran atau waktuku", value=True, key="saring")
-        if len(kat) > 0:
-            M = turunkan_matriks(kat, profil)
-            if saring:
-                lolos = ((M["Biaya"] <= anggaran) & (M["Durasi"] <= waktu)).values
-                dikeluarkan = M.loc[~lolos, "Alternatif"].tolist()
-                M = M[lolos].reset_index(drop=True)
-    else:
-        st.markdown('<p class="note">Isi nilai tiap kursus sendiri. Minat, kemampuan, prospek: skala 1–5 (5 terbaik). Biaya dan durasi adalah <b>cost</b>: makin kecil makin baik.</p>', unsafe_allow_html=True)
-        cfg = {"Alternatif": st.column_config.TextColumn("Kursus", required=True)}
-        for k in KRITERIA:
-            cfg[k] = st.column_config.NumberColumn(f"{k} ({SATUAN[k]})", min_value=0.01, required=True)
-        M = st.data_editor(DEFAULT_MANUAL, num_rows="dynamic", width="stretch", column_config=cfg, key="data").dropna()
-if st.session_state["mode"] == MODE_P:
-    with st.container(border=True):
-        st.markdown('<div class="ct">🧮 Nilai kriteria hasil dari profilmu</div>', unsafe_allow_html=True)
-        if M is not None and len(M) > 0:
-            st.dataframe(M.set_index("Alternatif"), width="stretch")
-        if dikeluarkan:
-            st.markdown(f'<p class="note">Tidak diikutkan karena melebihi anggaran {idn(anggaran, 1)} juta atau waktu {waktu} minggu: <b>{", ".join(dikeluarkan)}</b>.</p>', unsafe_allow_html=True)
-        st.markdown(f'<p class="note">Kemampuan = 5 dikurangi selisih tingkat kesulitan kursus dan kemampuan awalmu (saat ini {idn(kemampuan_awal(ipk, pengalaman), 2)} dari 5), dibatasi 1–5. '
-                    'Prospek mendapat +1 jika bidang kursus sama dengan tujuan kariermu.</p>', unsafe_allow_html=True)
+                <div class="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
+                    <button onclick="goToStep(2)" class="text-slate-600 hover:text-slate-900 font-medium px-4 py-2 rounded-lg border border-slate-300 transition">
+                        <i class="fas fa-arrow-left mr-1"></i> Kembali
+                    </button>
+                    <button onclick="calculateAndShowTOPSIS()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-6 py-2.5 rounded-lg shadow-sm transition flex items-center gap-2">
+                        <i class="fas fa-calculator"></i>
+                        <span>Proses Perhitungan TOPSIS & Lihat Ranking</span>
+                    </button>
+                </div>
+            </div>
 
-# =====================================================================
-# HITUNG (logika)
-# =====================================================================
-hasil, pesan, t, names = None, None, None, []
-if M is None or len(M) < 2:
-    pesan = ("Kurang dari 2 kursus yang memenuhi anggaran dan waktumu. Naikkan anggaran atau waktu di langkah 1, atau matikan penyaringan di langkah 3."
-             if dikeluarkan else "Isi minimal 2 kursus dengan data lengkap di langkah 3.")
-elif not res["konsisten"]:
-    pesan = "Perbaiki konsistensi bobot di langkah 2 dulu."
-else:
-    names = M["Alternatif"].astype(str).tolist()
-    t = topsis(M[KRITERIA].astype(float).values, res["w"], JENIS)
-    hasil = pd.DataFrame({"Alternatif": names, "D+": t["D+"], "D−": t["D-"], "V": t["V"], "Peringkat": t["rank"]}).sort_values("Peringkat").reset_index(drop=True)
+            <!-- STEP 4: HASIL PERHITUNGAN TOPSIS & PERANKINGAN -->
+            <div id="step-content-4" class="hidden space-y-6">
+                
+                <!-- Kartu Rekomendasi Terbaik -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                        <div>
+                            <span class="text-xs font-bold uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">Hasil Akhir Rekomendasi SPK</span>
+                            <h2 class="text-xl font-bold text-slate-800 mt-2">Urutan Prioritas Pelatihan Kursus Terbaik</h2>
+                        </div>
+                        <button onclick="window.print()" class="no-print bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-lg flex items-center gap-2 transition self-start">
+                            <i class="fas fa-print"></i> Cetak Laporan Keputusan
+                        </button>
+                    </div>
 
-# =====================================================================
-# 4. HASIL
-# =====================================================================
-section(4, "hasil", "Hasil rekomendasi", "Tekan tombol untuk menghitung bobot AHP dan peringkat TOPSIS dari data di atas.")
-with st.container(border=True):
-    cA, cB = st.columns([2, 3], vertical_alignment="center")
-    cA.button("Hitung rekomendasi" if not st.session_state["dihitung"] else "Hitung ulang", type="primary", key="btn_hitung",
-              icon=":material/calculate:", width="stretch")
-    cB.markdown('<p class="note" style="margin:0">Setelah dihitung, hasil ikut berubah otomatis saat kamu mengubah profil, bobot, atau data kursus.</p>', unsafe_allow_html=True)
-if st.session_state.get("btn_hitung"):
-    if hasil is None:
-        st.warning(pesan, icon=":material/warning:")
-    else:
-        with st.status("Memproses perhitungan...", expanded=True) as stt:
-            st.write("Menghitung bobot kriteria dengan AHP")
-            time.sleep(0.45)
-            st.write("Menormalisasi data dan mencari solusi ideal TOPSIS")
-            time.sleep(0.45)
-            st.write("Menyusun peringkat kursus")
-            time.sleep(0.4)
-            stt.update(label="Perhitungan selesai", state="complete", expanded=False)
-        st.session_state["dihitung"] = True
-        st.toast("Rekomendasi berhasil dihitung", icon=":material/check_circle:")
-        st.success(f"Selesai. Kursus terbaik untukmu adalah {hasil.iloc[0]['Alternatif']}.", icon=":material/check_circle:")
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+                        <!-- Highlight Juara 1 -->
+                        <div id="top-recommendation-card" class="lg:col-span-1 bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-xl p-6 shadow-md flex flex-col justify-between">
+                            <!-- Diisi via JS -->
+                        </div>
 
-if st.session_state["dihitung"]:
-    if hasil is None:
-        st.warning(pesan, icon=":material/warning:")
-    else:
-        best, second = hasil.iloc[0], hasil.iloc[1]
-        gap = best["V"] - second["V"]
-        rowb = M[M["Alternatif"] == best["Alternatif"]].iloc[0]
-        chips = "".join(f"<span>{k}: {rowb[k]:g} {'' if SATUAN[k].startswith('skala') else SATUAN[k]}</span>" for k in KRITERIA)
-        st.markdown(f'<div class="best"><div class="tag">🏆 Kursus Rekomendasi Terbaik</div><div class="nm">{best["Alternatif"]}</div>'
-                    f'<div class="sc">Skor preferensi {idn(best["V"])}. Peringkat berikutnya: {second["Alternatif"]} ({idn(second["V"])}).</div>'
-                    f'<div class="chips">{chips}</div></div>', unsafe_allow_html=True)
-        st.markdown('<div class="mgrid">' +
-                    metric("📊", "Skor tertinggi", idn(best["V"]), "Skala 0–1", "") +
-                    metric("📏", "Selisih peringkat 1 dan 2", idn(gap), "Tipis, pertimbangkan faktor lain" if gap < 0.02 else "Unggul jelas", "y" if gap < 0.02 else "g") +
-                    metric("📚", "Kursus dinilai", f"{len(hasil)}", f"{len(dikeluarkan)} disaring" if dikeluarkan else "Semua diikutkan", "") +
-                    metric("✅", "Konsistensi AHP", idn(res["CR"]), "CR ≤ 0,1", "g") + '</div>', unsafe_allow_html=True)
-        if gap < 0.02:
-            st.info(f"Selisih {best['Alternatif']} dan {second['Alternatif']} hanya {idn(gap)}. Keduanya hampir sama baik, jadi pertimbangkan juga jadwal atau saran mentor.", icon=":material/info:")
+                        <!-- Grafik Preferensi Vi -->
+                        <div class="lg:col-span-2 bg-slate-50 rounded-xl p-4 border border-slate-200">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Visualisasi Nilai Preferensi Akhir ($V_i$) — Metode TOPSIS</h3>
+                            <div class="h-60">
+                                <canvas id="topsisChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
 
-        with st.container(border=True):
-            st.markdown('<div class="ct">🏅 Peringkat kursus</div>', unsafe_allow_html=True)
-            rows = ""
-            for _, r in hasil.iterrows():
-                n = int(r["Peringkat"])
-                rows += (f'<tr class="{"win" if n == 1 else ""}"><td><span class="badge {"r" + str(n) if n <= 3 else ""}">{n}</span></td>'
-                         f'<td><b>{r["Alternatif"]}</b>{"<span class=mini>Terbaik</span>" if n == 1 else ""}</td>'
-                         f'<td><div class="pb"><div class="bar"><i style="width:{r["V"] * 100:.1f}%"></i></div><b>{idn(r["V"])}</b></div></td>'
-                         f'<td>{idn(r["D+"])}</td><td>{idn(r["D−"])}</td></tr>')
-            st.markdown('<div class="tw"><table class="rank"><thead><tr><th>Peringkat</th><th>Kursus</th><th>Skor preferensi (V)</th><th>Jarak ke ideal (D⁺)</th><th>Jarak ke terburuk (D⁻)</th></tr></thead>'
-                        f'<tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
-        with st.container(border=True):
-            st.markdown('<div class="ct">📈 Grafik peringkat TOPSIS</div>', unsafe_allow_html=True)
-            colors = [GOLD if i == 0 else ("#2563EB" if i < 3 else "#93C5FD") for i in range(len(hasil))]
-            bar = go.Figure(go.Bar(x=hasil["V"], y=hasil["Alternatif"], orientation="h", marker=dict(color=colors, cornerradius=8),
-                                   text=[idn(v) for v in hasil["V"]], textposition="outside", cliponaxis=False,
-                                   hovertemplate="%{y}<br>Skor %{x:.4f}<extra></extra>"))
-            bar.update_yaxes(autorange="reversed", title=None, showgrid=False, tickfont=dict(size=13))
-            bar.update_xaxes(range=[0, 1.05], title="Nilai preferensi (V)", gridcolor=LINE, zeroline=False)
-            st.plotly_chart(plot_layout(bar, 70 * len(hasil) + 70), width="stretch", config={"displayModeBar": False})
-        with st.expander("Rincian langkah perhitungan TOPSIS"):
-            st.markdown("**Nilai kriteria yang dipakai**")
-            st.dataframe(M.set_index("Alternatif"), width="stretch")
-            st.markdown("**1. Matriks ternormalisasi (R)**")
-            st.dataframe(pd.DataFrame(t["R"], index=names, columns=KRITERIA).round(4), width="stretch")
-            st.markdown("**2. Matriks ternormalisasi terbobot (Y)**")
-            st.dataframe(pd.DataFrame(t["Y"], index=names, columns=KRITERIA).round(4), width="stretch")
-            st.markdown("**3. Solusi ideal positif (A⁺) dan negatif (A⁻)**")
-            st.dataframe(pd.DataFrame([t["A+"], t["A-"]], index=["A+", "A-"], columns=KRITERIA).round(4), width="stretch")
-        st.download_button("Unduh hasil (CSV)", hasil.rename(columns={"V": "Nilai Preferensi (V)"}).to_csv(index=False).encode("utf-8"),
-                           "hasil_spk_kursus.csv", "text/csv", icon=":material/download:")
-else:
-    st.markdown('<p class="note">Belum ada hasil. Tekan <b>Hitung rekomendasi</b> di atas.</p>', unsafe_allow_html=True)
+                    <!-- Tabel Ranking Akhir -->
+                    <div class="mt-6">
+                        <h3 class="text-sm font-bold text-slate-800 mb-3">Tabel Perankingan Alternatif Kursus</h3>
+                        <div class="overflow-x-auto border border-slate-200 rounded-lg">
+                            <table class="w-full text-xs text-left">
+                                <thead class="bg-slate-800 text-white">
+                                    <tr>
+                                        <th class="p-3 text-center w-16">Peringkat</th>
+                                        <th class="p-3">Program Kursus</th>
+                                        <th class="p-3">Lembaga</th>
+                                        <th class="p-3 text-right">Biaya</th>
+                                        <th class="p-3 text-center">Jarak Ideal Positif ($D_i^+$)</th>
+                                        <th class="p-3 text-center">Jarak Ideal Negatif ($D_i^-$)</th>
+                                        <th class="p-3 text-center bg-blue-900">Nilai Preferensi ($V_i$)</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="topsis-ranking-body" class="divide-y divide-slate-200 bg-white">
+                                    <!-- Diisi via JS -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
 
-st.markdown('<p class="note" style="margin-top:28px">Acuan: Yanti &amp; Utama, <i>Sistem Pendukung Keputusan Pemilihan Pelatihan dengan Metode AHP dan TOPSIS Berbasis Web</i>, STIKOM Surabaya. '
-            'Aturan penurunan nilai dari profil adalah asumsi sederhana yang dapat disesuaikan. Sistem ini membantu, bukan menggantikan keputusanmu.</p>', unsafe_allow_html=True)
+                <!-- Accordion Detail Langkah Matematis TOPSIS (Transparansi Akademik) -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                    <div class="flex items-center justify-between cursor-pointer" onclick="toggleMathDetails()">
+                        <div>
+                            <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                                <i class="fas fa-square-root-alt text-blue-600"></i>
+                                Rincian Matriks Perhitungan TOPSIS (Langkah a – e Sesuai Jurnal)
+                            </h3>
+                            <p class="text-xs text-slate-500">Klik untuk melihat Matriks Ternormalisasi ($R$), Matriks Terbobot ($Y$), dan Solusi Ideal ($A^+ / A^-$).</p>
+                        </div>
+                        <button class="text-slate-500 hover:text-slate-800 p-2">
+                            <i id="math-chevron" class="fas fa-chevron-down transition-transform"></i>
+                        </button>
+                    </div>
 
-# =====================================================================
-# RINGKASAN (di bawah hero) + SIDEBAR  (diisi terakhir)
-# =====================================================================
-n_kursus = 0 if M is None else len(M)
-sementara = hasil.iloc[0]["Alternatif"] if hasil is not None else "Belum tersedia"
-with overview:
-    st.markdown('<div class="mgrid">' +
-                metric("🧩", "Kriteria penilaian", f"{len(KRITERIA)}", "Minat, kemampuan, biaya, durasi, prospek") +
-                metric("📚", "Kursus dibandingkan", f"{n_kursus}", "Sesuai anggaran dan waktumu" if st.session_state["mode"] == MODE_P else "Mode manual", "") +
-                metric("✅" if res["konsisten"] else "⚠️", "Konsistensi bobot", idn(res["CR"]), "Konsisten" if res["konsisten"] else "Perlu diperbaiki", "g" if res["konsisten"] else "r") +
-                metric("🏆", "Pilihan sementara", sementara, "Tekan hitung di langkah 4", "y") + '</div>', unsafe_allow_html=True)
+                    <div id="topsis-math-details" class="hidden mt-5 pt-5 border-t border-slate-100 space-y-6">
+                        <!-- 1. Matriks Ternormalisasi R -->
+                        <div>
+                            <h4 class="text-xs font-bold uppercase text-slate-600 mb-2">1. Matriks Keputusan Ternormalisasi ($R_{ij} = x_{ij} / \sqrt{\sum x_{ij}^2}$)</h4>
+                            <div class="overflow-x-auto border border-slate-200 rounded-lg">
+                                <table class="w-full text-xs text-center" id="table-norm-r"></table>
+                            </div>
+                        </div>
 
-with st.sidebar:
-    st.markdown('<div class="brand"><div class="logo">🎓</div><div><b>SPK Kursus</b><span>AHP + TOPSIS</span></div></div>'
-                '<div class="navlabel">Navigasi</div>'
-                '<a class="nav" href="#profil" target="_self"><span class="ic">👤</span>Profil kamu</a>'
-                '<a class="nav" href="#bobot" target="_self"><span class="ic">⚖️</span>Bobot kriteria</a>'
-                '<a class="nav" href="#kursus" target="_self"><span class="ic">📚</span>Data kursus</a>'
-                '<a class="nav" href="#hasil" target="_self"><span class="ic">🏆</span>Hasil rekomendasi</a>', unsafe_allow_html=True)
-    st.markdown('<div class="sbcard"><div class="navlabel" style="margin:0 0 4px 0">Status</div>'
-                f'<div class="row"><span>Bobot AHP</span><b>{"Konsisten" if res["konsisten"] else "Belum konsisten"}</b></div>'
-                f'<div class="row"><span>Kursus dinilai</span><b>{n_kursus}</b></div>'
-                f'<div class="row"><span>Mode nilai</span><b>{"Profil" if st.session_state["mode"] == MODE_P else "Manual"}</b></div>'
-                f'<div class="row"><span>Hasil</span><b>{"Sudah dihitung" if st.session_state["dihitung"] else "Belum"}</b></div></div>', unsafe_allow_html=True)
-    st.markdown('<p class="note" style="margin-top:16px">Alat bantu keputusan. Keputusan akhir tetap di tanganmu.</p>', unsafe_allow_html=True)
+                        <!-- 2. Matriks Ternormalisasi Terbobot Y -->
+                        <div>
+                            <h4 class="text-xs font-bold uppercase text-slate-600 mb-2">2. Matriks Ternormalisasi Terbobot ($Y_{ij} = W_j 	imes R_{ij}$)</h4>
+                            <div class="overflow-x-auto border border-slate-200 rounded-lg">
+                                <table class="w-full text-xs text-center" id="table-weighted-y"></table>
+                            </div>
+                        </div>
+
+                        <!-- 3. Solusi Ideal Positif & Negatif -->
+                        <div>
+                            <h4 class="text-xs font-bold uppercase text-slate-600 mb-2">3. Matriks Solusi Ideal Positif ($A^+$) dan Solusi Ideal Negatif ($A^-$)</h4>
+                            <div class="overflow-x-auto border border-slate-200 rounded-lg">
+                                <table class="w-full text-xs text-center" id="table-ideal-solutions"></table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex justify-between no-print">
+                    <button onclick="goToStep(3)" class="text-slate-600 hover:text-slate-900 font-medium px-4 py-2 rounded-lg border border-slate-300 bg-white transition">
+                        <i class="fas fa-arrow-left mr-1"></i> Ubah Preferensi
+                    </button>
+                    <button onclick="goToStep(1)" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-2 rounded-lg shadow-sm transition">
+                        Mulai Perbandingan Baru
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== VIEW: BAGIAN PELATIHAN (ADMIN) ==================== -->
+        <div id="view-admin" class="hidden space-y-6">
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800">Panel Bagian Pelatihan (Manajemen Data Alternatif & Kriteria)</h2>
+                        <p class="text-sm text-slate-500">Sesuai DFD Level 0 pada jurnal: Bagian Pelatihan mengelola master data alternatif kursus, biaya, silabus, sertifikasi, dan jadwal.</p>
+                    </div>
+                    <button onclick="openAddCourseModal()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-sm flex items-center gap-2 self-start">
+                        <i class="fas fa-plus"></i> Tambah Program Kursus
+                    </button>
+                </div>
+
+                <!-- Tabel Master Kursus -->
+                <div class="mt-5 overflow-x-auto border border-slate-200 rounded-lg">
+                    <table class="w-full text-xs text-left">
+                        <thead class="bg-slate-800 text-white">
+                            <tr>
+                                <th class="p-3">Kode</th>
+                                <th class="p-3">Nama Program & Lembaga</th>
+                                <th class="p-3">Kategori</th>
+                                <th class="p-3 text-right">Biaya (C1)</th>
+                                <th class="p-3 text-center">Skor Silabus (C2)</th>
+                                <th class="p-3 text-center">Skor Sertifikasi (C3)</th>
+                                <th class="p-3 text-center">Skor Jadwal (C4)</th>
+                                <th class="p-3 text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="admin-courses-body" class="divide-y divide-slate-200 bg-white">
+                            <!-- Diisi via JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Pengaturan Pengumuman / Berita -->
+                <div class="mt-8 pt-6 border-t border-slate-200">
+                    <h3 class="text-sm font-bold text-slate-800 mb-3">Update Informasi / Berita Pelatihan</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 mb-1">Judul Pengumuman</label>
+                            <input type="text" id="admin-news-title" class="w-full text-xs border border-slate-300 rounded-lg p-2.5" value="Pendaftaran Pelatihan Sertifikasi Kompetensi Batch 2026 Dibuka!">
+                        </div>
+                        <div class="md:col-span-2 flex gap-2 items-end">
+                            <div class="flex-1">
+                                <label class="block text-xs font-semibold text-slate-600 mb-1">Isi Pengumuman</label>
+                                <input type="text" id="admin-news-desc" class="w-full text-xs border border-slate-300 rounded-lg p-2.5" value="Gunakan SPK ini untuk membandingkan biaya, silabus materi, sertifikasi, dan jadwal belajar sebelum mendaftar.">
+                            </div>
+                            <button onclick="updateAnnouncement()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-lg">
+                                Simpan Berita
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- MODAL: TAMBAH / EDIT KURSUS -->
+    <div id="modal-course" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl">
+            <div class="flex justify-between items-center pb-3 border-b border-slate-100">
+                <h3 id="modal-course-title" class="font-bold text-base text-slate-800">Tambah Program Pelatihan Kursus</h3>
+                <button onclick="closeModal('modal-course')" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times"></i></button>
+            </div>
+            <form id="form-course" onsubmit="saveCourse(event)" class="mt-4 space-y-3 text-xs">
+                <input type="hidden" id="course-id">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Nama Program Kursus</label>
+                        <input type="text" id="course-name" required placeholder="Contoh: Fullstack Web Dev" class="w-full border border-slate-300 rounded-lg p-2">
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Nama Lembaga</label>
+                        <input type="text" id="course-provider" required placeholder="Contoh: Dicoding / Hacktiv8" class="w-full border border-slate-300 rounded-lg p-2">
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Bidang / Kategori</label>
+                        <select id="course-category" class="w-full border border-slate-300 rounded-lg p-2">
+                            <option value="Pemrograman">Pemrograman</option>
+                            <option value="Data & AI">Data & AI</option>
+                            <option value="Jaringan & Cloud">Jaringan & Cloud</option>
+                            <option value="UI/UX Design">UI/UX Design</option>
+                            <option value="Basis Data">Basis Data</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Biaya Kursus (Rp) - [C1: Cost]</label>
+                        <input type="number" id="course-cost" required min="50000" step="50000" placeholder="1500000" class="w-full border border-slate-300 rounded-lg p-2">
+                    </div>
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Silabus (1-5) [C2]</label>
+                        <select id="course-syllabus" class="w-full border border-slate-300 rounded-lg p-2">
+                            <option value="5">5 - Sangat Lengkap + Capstone</option>
+                            <option value="4">4 - Lengkap & Praktik</option>
+                            <option value="3">3 - Menengah</option>
+                            <option value="2">2 - Dasar</option>
+                            <option value="1">1 - Pengenalan Singkat</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Sertifikasi (1-5) [C3]</label>
+                        <select id="course-cert" class="w-full border border-slate-300 rounded-lg p-2">
+                            <option value="5">5 - BNSP / Global Resmi</option>
+                            <option value="4">4 - Sertifikat Kompetensi Industri</option>
+                            <option value="3">3 - Sertifikat Kelulusan Ujian</option>
+                            <option value="2">2 - Sertifikat Lembaga Standar</option>
+                            <option value="1">1 - Hanya Kehadiran</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-700 mb-1">Jadwal (1-5) [C4]</label>
+                        <select id="course-schedule" class="w-full border border-slate-300 rounded-lg p-2">
+                            <option value="5">5 - Sangat Fleksibel (Hybrid/Rekaman)</option>
+                            <option value="4">4 - Fleksibel (Malam / Weekend)</option>
+                            <option value="3">3 - Terjadwal Semi-Fleksibel</option>
+                            <option value="2">2 - Terikat Hari Kerja</option>
+                            <option value="1">1 - Kaku / Full-time Ketat</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-700 mb-1">Ringkasan Silabus & Detail Jadwal</label>
+                    <textarea id="course-desc" rows="2" required placeholder="Jelaskan materi utama, jenis sertifikat, dan hari belajar..." class="w-full border border-slate-300 rounded-lg p-2"></textarea>
+                </div>
+                <div class="pt-3 flex justify-end gap-2">
+                    <button type="button" onclick="closeModal('modal-course')" class="px-4 py-2 border border-slate-300 rounded-lg text-slate-600">Batal</button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white font-semibold rounded-lg">Simpan Program</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: TABEL SKALA SAATY -->
+    <div id="modal-skala-saaty" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-xl max-w-xl w-full p-6 shadow-xl">
+            <div class="flex justify-between items-center pb-3 border-b border-slate-100">
+                <h3 class="font-bold text-base text-slate-800">Tabel Skala Penilaian Perbandingan Pasangan (Saaty)</h3>
+                <button onclick="closeModal('modal-skala-saaty')" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="mt-4 overflow-x-auto">
+                <table class="w-full text-xs text-left border border-slate-200">
+                    <thead class="bg-slate-100 font-bold">
+                        <tr>
+                            <th class="p-2 border-b text-center w-16">Nilai</th>
+                            <th class="p-2 border-b">Definisi Kualitatif</th>
+                            <th class="p-2 border-b">Keterangan</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        <tr><td class="p-2 text-center font-bold">1</td><td class="p-2 font-medium">Sama pentingnya</td><td class="p-2 text-slate-500">Kedua kriteria mempunyai pengaruh yang sama besar.</td></tr>
+                        <tr><td class="p-2 text-center font-bold">3</td><td class="p-2 font-medium">Sedikit lebih penting</td><td class="p-2 text-slate-500">Pengalaman/pertimbangan sedikit memihak satu kriteria.</td></tr>
+                        <tr><td class="p-2 text-center font-bold">5</td><td class="p-2 font-medium">Lebih penting</td><td class="p-2 text-slate-500">Pertimbangan kuat memihak satu kriteria dibanding pasangannya.</td></tr>
+                        <tr><td class="p-2 text-center font-bold">7</td><td class="p-2 font-medium">Sangat lebih penting</td><td class="p-2 text-slate-500">Satu kriteria sangat kuat disukai dan dominan.</td></tr>
+                        <tr><td class="p-2 text-center font-bold">9</td><td class="p-2 font-medium">Mutlak lebih penting</td><td class="p-2 text-slate-500">Bukti yang memihak satu kriteria memiliki tingkat tertinggi.</td></tr>
+                        <tr><td class="p-2 text-center font-bold">2,4,6,8</td><td class="p-2 font-medium">Nilai tengah</td><td class="p-2 text-slate-500">Nilai kompromi di antara dua pertimbangan yang berdekatan.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: REFERENSI JURNAL -->
+    <div id="modal-info-jurnal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-xl max-w-xl w-full p-6 shadow-xl">
+            <div class="flex justify-between items-center pb-3 border-b border-slate-100">
+                <h3 class="font-bold text-base text-slate-800">Arsitektur Sistem Sesuai Rujukan Jurnal</h3>
+                <button onclick="closeModal('modal-info-jurnal')" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times"></i></button>
+            </div>
+            <div class="mt-4 space-y-3 text-xs text-slate-600 leading-relaxed">
+                <p>Aplikasi ini dirancang mengadaptasi metode hybrid <strong>AHP (Analytical Hierarchy Process)</strong> dan <strong>TOPSIS (Technique for Order Preference by Similarity to Ideal Solution)</strong> dari jurnal <em>"Sistem Pendukung Keputusan Pemilihan Pelatihan Dengan Metode AHP dan TOPSIS Berbasis Web"</em> (Kusuma Yanti & I Gede Arya Utama, STIKOM Surabaya).</p>
+                <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1.5">
+                    <div><strong>1. Peran AHP:</strong> Mengolah persepsi preferensi peserta melalui matriks perbandingan berpasangan ($n 	imes n$) untuk menghasilkan bobot prioritas kriteria ($W$) serta memvalidasi konsistensi logis ($CR \le 0.10$).</div>
+                    <div><strong>2. Peran TOPSIS:</strong> Mengevaluasi alternatif program kursus berdasarkan jarak terpendek ke Solusi Ideal Positif ($D_i^+$) dan jarak terjauh dari Solusi Ideal Negatif ($D_i^-$).</div>
+                    <div><strong>3. Kriteria Studi Kasus Ridlo:</strong></div>
+                    <ul class="list-disc pl-5 text-slate-700">
+                        <li><strong>C1 - Biaya Kursus:</strong> Atribut <em>Cost</em> (semakin murah semakin baik).</li>
+                        <li><strong>C2 - Silabus Materi:</strong> Atribut <em>Benefit</em> (kelengkapan kurikulum & praktik).</li>
+                        <li><strong>C3 - Sertifikasi:</strong> Atribut <em>Benefit</em> (lisensi BNSP/industri).</li>
+                        <li><strong>C4 - Jadwal Belajar:</strong> Atribut <em>Benefit</em> (fleksibilitas waktu belajar).</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==================== DATA & STATE ====================
+        const CRITERIA = [
+            { id: 'C1', name: 'Biaya Kursus', type: 'cost', short: 'Biaya' },
+            { id: 'C2', name: 'Silabus Materi', type: 'benefit', short: 'Silabus' },
+            { id: 'C3', name: 'Sertifikasi', type: 'benefit', short: 'Sertifikasi' },
+            { id: 'C4', name: 'Jadwal Belajar', type: 'benefit', short: 'Jadwal' }
+        ];
+
+        const DEFAULT_COURSES = [
+            {
+                id: 'A1',
+                name: 'Fullstack Web Developer Bootcamp',
+                provider: 'Hacktiv8 Indonesia',
+                category: 'Pemrograman',
+                cost: 4500000,
+                syllabus: 5,
+                cert: 4,
+                schedule: 3,
+                desc: 'Silabus komprehensif (HTML, JS, React, Node.js, DB) + Final Project. Sertifikat kelulusan industri. Jadwal Senin-Jumat malam.'
+            },
+            {
+                id: 'A2',
+                name: 'Data Science & Python Specialist',
+                provider: 'DQLab Academy',
+                category: 'Data & AI',
+                cost: 1200000,
+                syllabus: 4,
+                cert: 4,
+                schedule: 5,
+                desc: 'Materi Python, SQL, Machine Learning praktis. Sertifikat kompetensi terverifikasi. Jadwal sangat fleksibel (Self-paced + Live Weekend).'
+            },
+            {
+                id: 'A3',
+                name: 'Sertifikasi Network & Cloud Engineer',
+                provider: 'ID-Networkers (IDN)',
+                category: 'Jaringan & Cloud',
+                cost: 3200000,
+                syllabus: 5,
+                cert: 5,
+                schedule: 3,
+                desc: 'Silabus Mikrotik, Cisco CCNA & Cloud Lab. Termasuk ujian sertifikasi resmi BNSP/Vendor. Jadwal weekend intensif.'
+            },
+            {
+                id: 'A4',
+                name: 'UI/UX Product Design Mastery',
+                provider: 'Binar Academy',
+                category: 'UI/UX Design',
+                cost: 1800000,
+                syllabus: 4,
+                cert: 3,
+                schedule: 4,
+                desc: 'Riset pengguna, Wireframing, Prototyping Figma & Usability Testing. Sertifikat kelulusan. Jadwal malam 3x seminggu.'
+            },
+            {
+                id: 'A5',
+                name: 'Fundamental Database & SQL',
+                provider: 'Dicoding Indonesia',
+                category: 'Basis Data',
+                cost: 750000,
+                syllabus: 3,
+                cert: 4,
+                schedule: 5,
+                desc: 'Perancangan ERD, Normalisasi, Query SQL & PostgreSQL. Sertifikat kompetensi terakreditasi. Waktu belajar bebas 24/7.'
+            },
+            {
+                id: 'A6',
+                name: 'Junior Web Programmer (Skema BNSP)',
+                provider: 'LSP Informatika Nusantara',
+                category: 'Pemrograman',
+                cost: 2100000,
+                syllabus: 4,
+                cert: 5,
+                schedule: 4,
+                desc: 'Materi sesuai SKKNI Pemrograman Web + Uji Kompetensi Lisensi Resmi BNSP. Jadwal Sabtu-Minggu.'
+            }
+        ];
+
+        // Pasangan perbandingan kriteria AHP (6 pasangan untuk 4 kriteria)
+        const PAIRWISE_PAIRS = [
+            { i: 0, j: 1, val: 1, rev: false }, // C1 vs C2
+            { i: 0, j: 2, val: 1, rev: false }, // C1 vs C3
+            { i: 0, j: 3, val: 2, rev: false }, // C1 vs C4
+            { i: 1, j: 2, val: 1, rev: false }, // C2 vs C3
+            { i: 1, j: 3, val: 2, rev: false }, // C2 vs C4
+            { i: 2, j: 3, val: 2, rev: false }  // C3 vs C4
+        ];
+
+        let courses = JSON.parse(localStorage.getItem('spk_kursus_data')) || DEFAULT_COURSES;
+        let selectedCourseIds = ['A1', 'A2', 'A3', 'A6'];
+        let ahpWeights = [0.25, 0.25, 0.25, 0.25];
+        let ahpCR = 0;
+        let chartInstance = null;
+
+        // ==================== INITIALIZATION ====================
+        function initApp() {
+            renderAlternativesGrid();
+            renderPairwiseForm();
+            calculateAHP();
+            renderAdminTable();
+        }
+
+        function formatRupiah(num) {
+            return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num);
+        }
+
+        // ==================== ROLE & NAVIGATION ====================
+        function switchRole(role) {
+            const viewPeserta = document.getElementById('view-peserta');
+            const viewAdmin = document.getElementById('view-admin');
+            const btnPeserta = document.getElementById('btn-role-peserta');
+            const btnAdmin = document.getElementById('btn-role-admin');
+
+            if (role === 'peserta') {
+                viewPeserta.classList.remove('hidden');
+                viewAdmin.classList.add('hidden');
+                btnPeserta.className = 'px-3 py-1.5 rounded-md bg-blue-600 text-white transition';
+                btnAdmin.className = 'px-3 py-1.5 rounded-md text-slate-300 hover:text-white transition';
+                renderAlternativesGrid();
+            } else {
+                viewPeserta.classList.add('hidden');
+                viewAdmin.classList.remove('hidden');
+                btnAdmin.className = 'px-3 py-1.5 rounded-md bg-blue-600 text-white transition';
+                btnPeserta.className = 'px-3 py-1.5 rounded-md text-slate-300 hover:text-white transition';
+                renderAdminTable();
+            }
+        }
+
+        function goToStep(step) {
+            if (step > 1 && selectedCourseIds.length < 2) {
+                alert('Silakan pilih minimal 2 alternatif program kursus terlebih dahulu.');
+                return;
+            }
+            if (step > 2 && ahpCR > 0.10) {
+                alert('Consistency Ratio (CR) AHP masih > 0.10. Harap sesuaikan perbandingan kriteria agar konsisten.');
+                return;
+            }
+
+            for (let s = 1; s <= 4; s++) {
+                const content = document.getElementById(`step-content-${s}`);
+                const btn = document.getElementById(`step-btn-${s}`);
+                if (s === step) {
+                    content.classList.remove('hidden');
+                    btn.className = 'step-active flex items-center gap-3 p-3 rounded-lg border text-left transition';
+                } else {
+                    content.classList.add('hidden');
+                    btn.className = s < step 
+                        ? 'step-completed flex items-center gap-3 p-3 rounded-lg border text-left transition'
+                        : 'step-pending flex items-center gap-3 p-3 rounded-lg border text-left transition';
+                }
+            }
+
+            if (step === 3) renderDecisionMatrixPreview();
+        }
+
+        function resetAllSteps() {
+            PAIRWISE_PAIRS.forEach(p => { p.val = 1; p.rev = false; });
+            renderPairwiseForm();
+            calculateAHP();
+            goToStep(1);
+        }
+
+        // ==================== STEP 1: PILIH ALTERNATIF ====================
+        function renderAlternativesGrid() {
+            const grid = document.getElementById('alternatives-grid');
+            grid.innerHTML = courses.map(c => {
+                const isSelected = selectedCourseIds.includes(c.id);
+                return `
+                <div onclick="toggleCourseSelection('${c.id}')" class="cursor-pointer rounded-xl border-2 p-4 transition relative ${isSelected ? 'border-blue-600 bg-blue-50/40' : 'border-slate-200 hover:border-blue-300 bg-white'}">
+                    <div class="flex justify-between items-start gap-2">
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600">${c.id} • ${c.category}</span>
+                        <div class="w-5 h-5 rounded flex items-center justify-center border ${isSelected ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white'}">
+                            ${isSelected ? '<i class="fas fa-check text-xs"></i>' : ''}
+                        </div>
+                    </div>
+                    <h3 class="font-bold text-sm text-slate-800 mt-2">${c.name}</h3>
+                    <p class="text-xs text-blue-600 font-medium">${c.provider}</p>
+                    <p class="text-xs text-slate-500 mt-2 line-clamp-2">${c.desc}</p>
+                    <div class="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-[11px]">
+                        <div><span class="text-slate-400 block">Biaya:</span><strong class="text-slate-800">${formatRupiah(c.cost)}</strong></div>
+                        <div><span class="text-slate-400 block">Sertifikasi:</span><strong class="text-slate-800">Skor ${c.cert}/5</strong></div>
+                        <div><span class="text-slate-400 block">Silabus:</span><strong class="text-slate-800">Skor ${c.syllabus}/5</strong></div>
+                        <div><span class="text-slate-400 block">Jadwal:</span><strong class="text-slate-800">Skor ${c.schedule}/5</strong></div>
+                    </div>
+                </div>`;
+            }).join('');
+            document.getElementById('selected-count-text').innerText = `Terpilih: ${selectedCourseIds.length} program kursus`;
+        }
+
+        function toggleCourseSelection(id) {
+            if (selectedCourseIds.includes(id)) {
+                selectedCourseIds = selectedCourseIds.filter(item => item !== id);
+            } else {
+                selectedCourseIds.push(id);
+            }
+            renderAlternativesGrid();
+        }
+
+        function selectAllAlternatives(selectAll) {
+            selectedCourseIds = selectAll ? courses.map(c => c.id) : [];
+            renderAlternativesGrid();
+        }
+
+        function validateAndNextStep1() {
+            if (selectedCourseIds.length < 2) {
+                alert('Anda harus memilih minimal 2 alternatif program kursus untuk dibandingkan.');
+                return;
+            }
+            goToStep(2);
+        }
+
+        // ==================== STEP 2: PERHITUNGAN AHP ====================
+        function renderPairwiseForm() {
+            const container = document.getElementById('ahp-pairwise-container');
+            const scaleLabels = {
+                1: '1 - Sama pentingnya',
+                2: '2 - Mendekati sedikit lebih penting',
+                3: '3 - Sedikit lebih penting',
+                4: '4 - Mendekati lebih penting',
+                5: '5 - Lebih penting',
+                6: '6 - Mendekati sangat penting',
+                7: '7 - Sangat lebih penting',
+                8: '8 - Mendekati mutlak penting',
+                9: '9 - Mutlak lebih penting'
+            };
+
+            container.innerHTML = PAIRWISE_PAIRS.map((pair, idx) => {
+                const leftCrit = pair.rev ? CRITERIA[pair.j] : CRITERIA[pair.i];
+                const rightCrit = pair.rev ? CRITERIA[pair.i] : CRITERIA[pair.j];
+
+                return `
+                <div class="grid grid-cols-1 md:grid-cols-12 items-center gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/50">
+                    <div class="md:col-span-3 font-semibold text-xs text-slate-800 md:text-right">
+                        <span class="text-blue-600 font-bold">[${leftCrit.id}]</span> ${leftCrit.name}
+                    </div>
+                    <div class="md:col-span-4">
+                        <select onchange="updatePairwiseVal(${idx}, this.value)" class="w-full text-xs border border-slate-300 rounded-lg p-2 bg-white font-medium text-slate-700">
+                            ${Object.entries(scaleLabels).map(([val, label]) => 
+                                `<option value="${val}" ${pair.val == val ? 'selected' : ''}>${label}</option>`
+                            ).join('')}
+                        </select>
+                    </div>
+                    <div class="md:col-span-3 font-semibold text-xs text-slate-800">
+                        <span class="text-indigo-600 font-bold">[${rightCrit.id}]</span> ${rightCrit.name}
+                    </div>
+                    <div class="md:col-span-2 flex justify-end">
+                        <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer bg-white px-2.5 py-1.5 rounded border border-slate-200 hover:bg-slate-100">
+                            <input type="checkbox" ${pair.rev ? 'checked' : ''} onchange="toggleReversePair(${idx})" class="rounded text-blue-600">
+                            <span>Reverse</span>
+                        </label>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function updatePairwiseVal(idx, val) {
+            PAIRWISE_PAIRS[idx].val = parseFloat(val);
+            calculateAHP();
+        }
+
+        function toggleReversePair(idx) {
+            PAIRWISE_PAIRS[idx].rev = !PAIRWISE_PAIRS[idx].rev;
+            renderPairwiseForm();
+            calculateAHP();
+        }
+
+        function calculateAHP() {
+            const n = 4;
+            let matrix = Array.from({ length: n }, () => Array(n).fill(1));
+
+            PAIRWISE_PAIRS.forEach(p => {
+                if (!p.rev) {
+                    matrix[p.i][p.j] = p.val;
+                    matrix[p.j][p.i] = 1 / p.val;
+                } else {
+                    matrix[p.j][p.i] = p.val;
+                    matrix[p.i][p.j] = 1 / p.val;
+                }
+            });
+
+            // 1. Jumlahkan setiap kolom
+            let colSums = Array(n).fill(0);
+            for (let j = 0; j < n; j++) {
+                for (let i = 0; i < n; i++) {
+                    colSums[j] += matrix[i][j];
+                }
+            }
+
+            // 2. Normalisasi matriks & hitung rata-rata baris (Eigen Vector / Bobot W)
+            let weights = Array(n).fill(0);
+            for (let i = 0; i < n; i++) {
+                let rowSum = 0;
+                for (let j = 0; j < n; j++) {
+                    rowSum += matrix[i][j] / colSums[j];
+                }
+                weights[i] = rowSum / n;
+            }
+            ahpWeights = weights;
+
+            // 3. Hitung Eigen Value Maksimum (lambda_max) sesuai rumus jurnal
+            let lambdaMax = 0;
+            for (let i = 0; i < n; i++) {
+                let aw = 0;
+                for (let j = 0; j < n; j++) {
+                    aw += matrix[i][j] * weights[j];
+                }
+                lambdaMax += aw / weights[i];
+            }
+            lambdaMax = lambdaMax / n;
+
+            // 4. Hitung CI dan CR (RI untuk n=4 adalah 0.90)
+            const ci = (lambdaMax - n) / (n - 1);
+            const ri = 0.90;
+            const cr = Math.max(0, ci / ri);
+            ahpCR = cr;
+
+            // Render Tabel Matriks AHP
+            const tbody = document.getElementById('ahp-matrix-body');
+            tbody.innerHTML = CRITERIA.map((crit, i) => `
+                <tr>
+                    <td class="p-2.5 font-semibold text-slate-700">${crit.id} (${crit.short})</td>
+                    ${matrix[i].map(v => `<td class="p-2.5 text-center font-mono text-slate-600">${v.toFixed(3)}</td>`).join('')}
+                    <td class="p-2.5 text-center font-mono font-bold bg-blue-50/70 text-blue-700">${(weights[i] * 100).toFixed(2)}% <span class="text-[10px] font-normal text-slate-500">(${weights[i].toFixed(4)})</span></td>
+                </tr>
+            `).join('');
+
+            document.getElementById('ahp-lambda').innerText = lambdaMax.toFixed(4);
+            document.getElementById('ahp-ci').innerText = ci.toFixed(4);
+            document.getElementById('ahp-cr').innerText = cr.toFixed(4);
+
+            const statusBox = document.getElementById('ahp-status-box');
+            const crBadge = document.getElementById('ahp-cr');
+            if (cr <= 0.10) {
+                crBadge.className = 'font-mono font-bold text-sm px-2 py-0.5 rounded bg-emerald-100 text-emerald-800';
+                statusBox.className = 'mt-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs';
+                statusBox.innerHTML = `<div class="font-bold flex items-center gap-1.5"><i class="fas fa-check-circle"></i> KONSISTEN (CR &le; 0.10)</div><p class="mt-1 opacity-90">Pembobotan kriteria valid dan siap diproses ke tahap TOPSIS.</p>`;
+            } else {
+                crBadge.className = 'font-mono font-bold text-sm px-2 py-0.5 rounded bg-rose-100 text-rose-800';
+                statusBox.className = 'mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs';
+                statusBox.innerHTML = `<div class="font-bold flex items-center gap-1.5"><i class="fas fa-exclamation-triangle"></i> TIDAK KONSISTEN (CR > 0.10)</div><p class="mt-1 opacity-90">Tingkat inkonsistensi melebihi 10%. Sesuaikan kembali nilai perbandingan di atas.</p>`;
+            }
+        }
+
+        function validateAndNextStep2() {
+            if (ahpCR > 0.10) {
+                alert('Nilai Consistency Ratio (CR) melebihi 0.10. Sesuai aturan metode AHP pada jurnal, harap revisi penilaian perbandingan kriteria terlebih dahulu.');
+                return;
+            }
+            goToStep(3);
+        }
+
+        // ==================== STEP 3 & 4: MATRIKS KEPUTUSAN & TOPSIS ====================
+        function getAdjustedSelectedCourses() {
+            const prefJadwal = document.getElementById('pref-jadwal')?.value || 'fleksibel';
+            const prefTujuan = document.getElementById('pref-tujuan')?.value || 'portofolio';
+
+            return courses
+                .filter(c => selectedCourseIds.includes(c.id))
+                .map(c => {
+                    let adjSchedule = c.schedule;
+                    let adjSyllabus = c.syllabus;
+                    let adjCert = c.cert;
+
+                    // Penyesuaian skor kesesuaian preferensi peserta
+                    if (prefJadwal === 'weekend' && c.schedule >= 4) adjSchedule = Math.min(5, c.schedule + 0.5);
+                    if (prefJadwal === 'intensif' && c.schedule <= 3) adjSchedule = Math.min(5, c.schedule + 1);
+                    if (prefTujuan === 'sertifikat' && c.cert === 5) adjCert = 5.5;
+                    if (prefTujuan === 'portofolio' && c.syllabus === 5) adjSyllabus = 5.5;
+
+                    return {
+                        ...c,
+                        values: [c.cost, adjSyllabus, adjCert, adjSchedule]
+                    };
+                });
+        }
+
+        function renderDecisionMatrixPreview() {
+            const activeCourses = getAdjustedSelectedCourses();
+            const tbody = document.getElementById('decision-matrix-preview-body');
+            tbody.innerHTML = activeCourses.map(c => `
+                <tr>
+                    <td class="p-3 font-bold text-blue-600">${c.id}</td>
+                    <td class="p-3"><div class="font-semibold text-slate-800">${c.name}</div><div class="text-[11px] text-slate-500">${c.provider}</div></td>
+                    <td class="p-3 text-right font-mono font-medium">${formatRupiah(c.values[0])}</td>
+                    <td class="p-3 text-center font-mono">${c.values[1].toFixed(1)}</td>
+                    <td class="p-3 text-center font-mono">${c.values[2].toFixed(1)}</td>
+                    <td class="p-3 text-center font-mono">${c.values[3].toFixed(1)}</td>
+                </tr>
+            `).join('');
+        }
+
+        function calculateAndShowTOPSIS() {
+            const alts = getAdjustedSelectedCourses();
+            const m = alts.length;
+            const n = 4;
+
+            // Langkah a: Matriks Keputusan Ternormalisasi (R)
+            let denom = Array(n).fill(0);
+            for (let j = 0; j < n; j++) {
+                let sumSq = 0;
+                for (let i = 0; i < m; i++) {
+                    sumSq += Math.pow(alts[i].values[j], 2);
+                }
+                denom[j] = Math.sqrt(sumSq);
+            }
+
+            let R = Array.from({ length: m }, (_, i) =>
+                Array.from({ length: n }, (_, j) => alts[i].values[j] / denom[j])
+            );
+
+            // Langkah b: Matriks Ternormalisasi Terbobot (Y)
+            let Y = Array.from({ length: m }, (_, i) =>
+                Array.from({ length: n }, (_, j) => R[i][j] * ahpWeights[j])
+            );
+
+            // Langkah c: Solusi Ideal Positif (A+) dan Negatif (A-)
+            // C1 = Cost (min untuk A+, max untuk A-), C2..C4 = Benefit (max untuk A+, min untuk A-)
+            let idealPos = Array(n).fill(0);
+            let idealNeg = Array(n).fill(0);
+
+            for (let j = 0; j < n; j++) {
+                const colVals = Y.map(row => row[j]);
+                if (CRITERIA[j].type === 'cost') {
+                    idealPos[j] = Math.min(...colVals);
+                    idealNeg[j] = Math.max(...colVals);
+                } else {
+                    idealPos[j] = Math.max(...colVals);
+                    idealNeg[j] = Math.min(...colVals);
+                }
+            }
+
+            // Langkah d & e: Jarak D+, D-, dan Nilai Preferensi Vi
+            let results = alts.map((alt, i) => {
+                let sumPos = 0;
+                let sumNeg = 0;
+                for (let j = 0; j < n; j++) {
+                    sumPos += Math.pow(idealPos[j] - Y[i][j], 2);
+                    sumNeg += Math.pow(Y[i][j] - idealNeg[j], 2);
+                }
+                const dPos = Math.sqrt(sumPos);
+                const dNeg = Math.sqrt(sumNeg);
+                const vScore = (dNeg + dPos) === 0 ? 0 : dNeg / (dNeg + dPos);
+
+                return {
+                    ...alt,
+                    rRow: R[i],
+                    yRow: Y[i],
+                    dPos,
+                    dNeg,
+                    vScore
+                };
+            });
+
+            // Urutkan dari nilai Vi tertinggi
+            results.sort((a, b) => b.vScore - a.vScore);
+
+            renderTOPSISResults(results, idealPos, idealNeg);
+            goToStep(4);
+        }
+
+        function renderTOPSISResults(results, idealPos, idealNeg) {
+            const best = results[0];
+
+            // 1. Kartu Rekomendasi Terbaik
+            document.getElementById('top-recommendation-card').innerHTML = `
+                <div>
+                    <div class="flex items-center justify-between">
+                        <span class="bg-white/20 text-white text-[11px] font-bold px-2.5 py-1 rounded-full">PERINGKAT #1 TERBAIK</span>
+                        <i class="fas fa-award text-2xl text-amber-300"></i>
+                    </div>
+                    <h3 class="text-xl font-bold mt-4 leading-snug">${best.name}</h3>
+                    <p class="text-emerald-100 text-xs font-medium mt-1">${best.provider} • ${best.category}</p>
+                    <p class="text-xs text-white/90 mt-3 leading-relaxed">${best.desc}</p>
+                </div>
+                <div class="mt-6 pt-4 border-t border-white/20">
+                    <div class="flex justify-between items-end">
+                        <div>
+                            <span class="text-[11px] text-emerald-100 block">Biaya Pelatihan</span>
+                            <span class="font-bold text-base">${formatRupiah(best.cost)}</span>
+                        </div>
+                        <div class="text-right">
+                            <span class="text-[11px] text-emerald-100 block">Nilai Preferensi ($V_i$)</span>
+                            <span class="font-mono font-bold text-2xl">${best.vScore.toFixed(4)}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // 2. Tabel Ranking
+            document.getElementById('topsis-ranking-body').innerHTML = results.map((res, idx) => `
+                <tr class="${idx === 0 ? 'bg-emerald-50/60 font-semibold' : ''}">
+                    <td class="p-3 text-center">
+                        <span class="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ${idx === 0 ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'}">
+                            ${idx + 1}
+                        </span>
+                    </td>
+                    <td class="p-3 text-slate-800">${res.name} <span class="text-slate-400 font-normal">(${res.id})</span></td>
+                    <td class="p-3 text-slate-600">${res.provider}</td>
+                    <td class="p-3 text-right font-mono">${formatRupiah(res.cost)}</td>
+                    <td class="p-3 text-center font-mono text-slate-600">${res.dPos.toFixed(4)}</td>
+                    <td class="p-3 text-center font-mono text-slate-600">${res.dNeg.toFixed(4)}</td>
+                    <td class="p-3 text-center font-mono font-bold text-blue-700 bg-blue-50/50">${res.vScore.toFixed(4)}</td>
+                </tr>
+            `).join('');
+
+            // 3. Render Matriks Detail (R, Y, Ideal)
+            const headerCols = `
+                <thead class="bg-slate-100 font-semibold text-slate-700">
+                    <tr>
+                        <th class="p-2 text-left">Alternatif</th>
+                        <th class="p-2">C1 (Biaya)</th>
+                        <th class="p-2">C2 (Silabus)</th>
+                        <th class="p-2">C3 (Sertifikasi)</th>
+                        <th class="p-2">C4 (Jadwal)</th>
+                    </tr>
+                </thead>`;
+
+            document.getElementById('table-norm-r').innerHTML = headerCols + `<tbody class="divide-y divide-slate-100">` +
+                results.map(r => `<tr><td class="p-2 text-left font-semibold">${r.id} - ${r.name}</td>${r.rRow.map(v => `<td class="p-2 font-mono">${v.toFixed(4)}</td>`).join('')}</tr>`).join('') + `</tbody>`;
+
+            document.getElementById('table-weighted-y').innerHTML = headerCols + `<tbody class="divide-y divide-slate-100">` +
+                results.map(r => `<tr><td class="p-2 text-left font-semibold">${r.id} - ${r.name}</td>${r.yRow.map(v => `<td class="p-2 font-mono">${v.toFixed(4)}</td>`).join('')}</tr>`).join('') + `</tbody>`;
+
+            document.getElementById('table-ideal-solutions').innerHTML = `
+                <thead class="bg-slate-100 font-semibold text-slate-700">
+                    <tr>
+                        <th class="p-2 text-left">Solusi Ideal</th>
+                        <th class="p-2">C1 (Cost)</th>
+                        <th class="p-2">C2 (Benefit)</th>
+                        <th class="p-2">C3 (Benefit)</th>
+                        <th class="p-2">C4 (Benefit)</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <tr class="bg-emerald-50/40"><td class="p-2 text-left font-bold text-emerald-700">Solusi Ideal Positif ($A^+$)</td>${idealPos.map(v => `<td class="p-2 font-mono font-semibold">${v.toFixed(4)}</td>`).join('')}</tr>
+                    <tr class="bg-rose-50/40"><td class="p-2 text-left font-bold text-rose-700">Solusi Ideal Negatif ($A^-$)</td>${idealNeg.map(v => `<td class="p-2 font-mono font-semibold">${v.toFixed(4)}</td>`).join('')}</tr>
+                </tbody>`;
+
+            // 4. Chart.js Visualisasi
+            const ctx = document.getElementById('topsisChart').getContext('2d');
+            if (chartInstance) chartInstance.destroy();
+            chartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: results.map(r => `${r.id}: ${r.name.substring(0, 22)}...`),
+                    datasets: [{
+                        label: 'Nilai Preferensi TOPSIS (Vi)',
+                        data: results.map(r => r.vScore.toFixed(4)),
+                        backgroundColor: results.map((_, idx) => idx === 0 ? '#10b981' : '#3b82f6'),
+                        borderRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, max: 1, title: { display: true, text: 'Skor Vi (0 - 1)' } }
+                    }
+                }
+            });
+        }
+
+        function toggleMathDetails() {
+            const box = document.getElementById('topsis-math-details');
+            const icon = document.getElementById('math-chevron');
+            box.classList.toggle('hidden');
+            icon.classList.toggle('rotate-180');
+        }
+
+        // ==================== ADMIN / BAGIAN PELATIHAN CRUD ====================
+        function renderAdminTable() {
+            const tbody = document.getElementById('admin-courses-body');
+            tbody.innerHTML = courses.map(c => `
+                <tr>
+                    <td class="p-3 font-bold text-blue-600">${c.id}</td>
+                    <td class="p-3"><div class="font-semibold text-slate-800">${c.name}</div><div class="text-[11px] text-slate-500">${c.provider}</div></td>
+                    <td class="p-3"><span class="px-2 py-0.5 bg-slate-100 rounded text-slate-700">${c.category}</span></td>
+                    <td class="p-3 text-right font-mono">${formatRupiah(c.cost)}</td>
+                    <td class="p-3 text-center font-semibold">${c.syllabus} / 5</td>
+                    <td class="p-3 text-center font-semibold">${c.cert} / 5</td>
+                    <td class="p-3 text-center font-semibold">${c.schedule} / 5</td>
+                    <td class="p-3 text-center space-x-1">
+                        <button onclick="editCourse('${c.id}')" class="text-amber-600 hover:bg-amber-50 p-1.5 rounded" title="Edit"><i class="fas fa-edit"></i></button>
+                        <button onclick="deleteCourse('${c.id}')" class="text-rose-600 hover:bg-rose-50 p-1.5 rounded" title="Hapus"><i class="fas fa-trash"></i></button>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function openAddCourseModal() {
+            document.getElementById('modal-course-title').innerText = 'Tambah Program Pelatihan Kursus';
+            document.getElementById('form-course').reset();
+            document.getElementById('course-id').value = '';
+            openModal('modal-course');
+        }
+
+        function editCourse(id) {
+            const c = courses.find(item => item.id === id);
+            if (!c) return;
+            document.getElementById('modal-course-title').innerText = 'Edit Program Pelatihan Kursus';
+            document.getElementById('course-id').value = c.id;
+            document.getElementById('course-name').value = c.name;
+            document.getElementById('course-provider').value = c.provider;
+            document.getElementById('course-category').value = c.category;
+            document.getElementById('course-cost').value = c.cost;
+            document.getElementById('course-syllabus').value = c.syllabus;
+            document.getElementById('course-cert').value = c.cert;
+            document.getElementById('course-schedule').value = c.schedule;
+            document.getElementById('course-desc').value = c.desc;
+            openModal('modal-course');
+        }
+
+        function saveCourse(e) {
+            e.preventDefault();
+            const id = document.getElementById('course-id').value;
+            const newObj = {
+                id: id || 'A' + (courses.length + 1),
+                name: document.getElementById('course-name').value,
+                provider: document.getElementById('course-provider').value,
+                category: document.getElementById('course-category').value,
+                cost: parseFloat(document.getElementById('course-cost').value),
+                syllabus: parseInt(document.getElementById('course-syllabus').value),
+                cert: parseInt(document.getElementById('course-cert').value),
+                schedule: parseInt(document.getElementById('course-schedule').value),
+                desc: document.getElementById('course-desc').value
+            };
+
+            if (id) {
+                const idx = courses.findIndex(c => c.id === id);
+                courses[idx] = newObj;
+            } else {
+                courses.push(newObj);
+                selectedCourseIds.push(newObj.id);
+            }
+
+            localStorage.setItem('spk_kursus_data', JSON.stringify(courses));
+            renderAdminTable();
+            renderAlternativesGrid();
+            closeModal('modal-course');
+        }
+
+        function deleteCourse(id) {
+            if (courses.length <= 2) {
+                alert('Minimal harus tersisa 2 program kursus dalam sistem.');
+                return;
+            }
+            if (confirm('Hapus program kursus ini?')) {
+                courses = courses.filter(c => c.id !== id);
+                selectedCourseIds = selectedCourseIds.filter(item => item !== id);
+                localStorage.setItem('spk_kursus_data', JSON.stringify(courses));
+                renderAdminTable();
+                renderAlternativesGrid();
+            }
+        }
+
+        function updateAnnouncement() {
+            const title = document.getElementById('admin-news-title').value;
+            const desc = document.getElementById('admin-news-desc').value;
+            document.getElementById('banner-title').innerText = title;
+            document.getElementById('banner-desc').innerText = desc;
+            alert('Informasi pengumuman berhasil diperbarui pada halaman peserta.');
+        }
+
+        // ==================== MODAL HELPERS ====================
+        function openModal(id) {
+            const el = document.getElementById(id);
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+        }
+
+        function closeModal(id) {
+            const el = document.getElementById(id);
+            el.classList.add('hidden');
+            el.classList.remove('flex');
+        }
+
+        // Jalankan inisialisasi langsung saat DOM siap di dalam iframe Streamlit
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initApp);
+        } else {
+            initApp();
+        }
+    </script>
+</body>
+</html>"""
+
+    # Gunakan components.html agar seluruh tag <script> (Tailwind, Chart.js, initApp) berjalan normal
+    components.html(html_code, height=1300, scrolling=True)
+
+if __name__ == "__main__":
+    main()
